@@ -247,6 +247,14 @@ python3 attachments/diagrams/generate_canvas.py
 
 ---
 
+## Human-Facing Views vs Agent Index (.base vs .md)
+
+- **Human-facing overview, index, catalog, list, or board pages** in Obsidian default to `.base` (use the `obsidian-bases` skill), unless Eric states the goal is agent retrieval efficiency.
+- **Agent-facing retrieval and ≤2-hop LINT maintenance** stay `.md` (`index.md`, Domain Hubs).
+- **Large domains** pair a `.md` Domain Hub with a `.base` Board.
+
+---
+
 ## Knowledge Domains (index.md sections)
 
 When creating pages, classify them into the correct `index.md` section:
