@@ -77,6 +77,7 @@ SCHEMA = {
         "summary": {"type": "string"},
         "verification": {"type": "string"},
         "questions": {"type": "array", "items": {"type": "string"}},
+        "reply": {"type": "string"},
     },
     "required": ["status", "summary"],
 }
@@ -574,7 +575,7 @@ def _command(spec: dict, prompt: str, paths: Paths) -> list[str]:
                "--output-format", "stream-json", "--json-schema", json.dumps(SCHEMA),
                "--print-timeout", f"{spec['max_min'] * 60}s"]
     if spec["wiki"]:
-        command += ["--add-dir", str(paths.wiki), "--add-dir", str(paths.wiki_skill.parent)]
+        command += ["--add-dir", str(paths.wiki)]
     return command
 
 
@@ -678,8 +679,11 @@ def _call(spec: dict, prompt: str, workdir: Path, paths: Paths, runner: Runner, 
             "timing": timing(stdout), "extended_min": _extended_minutes(log)}
     if code != 0 or payload.get("status") != "SUCCESS" or not answer:
         return out | {"status": "error", "error": payload.get("error") or (stderr or "agy 没有返回结构化结果").strip()[-500:]}
-    return out | {"status": answer.get("status", "done"), "summary": answer.get("summary", ""),
-                  "verification_claimed": answer.get("verification", ""), "questions": answer.get("questions", [])}
+    result = out | {"status": answer.get("status", "done"), "summary": answer.get("summary", ""),
+                    "verification_claimed": answer.get("verification", ""), "questions": answer.get("questions", [])}
+    if isinstance(answer.get("reply"), str) and answer["reply"]:
+        result["reply"] = answer["reply"]
+    return result
 
 
 def run(task: dict, paths: Paths = Paths(), runner: Runner = _run_agy, opener: Opener = _open_panel,

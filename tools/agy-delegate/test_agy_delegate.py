@@ -153,12 +153,13 @@ def test_the_prompt_carries_the_repo_conventions_rule(env):
     assert "冲突" in prompt and "summary/questions" in prompt
 
 
-def test_wiki_tasks_get_the_wiki_and_the_llm_wiki_skill(env):
+def test_wiki_tasks_get_only_the_wiki_dir_and_read_skill_by_path(env):
     fake = FakeAgy()
     go({"goal": "查一下", "wiki": "read"}, env, fake)
     command = fake.calls[0]["command"]
     added = [command[i + 1] for i, a in enumerate(command) if a == "--add-dir"]
-    assert str(env.wiki) in added and str(env.wiki_skill.parent) in added
+    assert added == [str(env.wiki)]
+    assert str(env.wiki_skill.parent) not in added
     assert str(env.wiki_skill) in command[command.index("-p") + 1]
 
 
@@ -1130,3 +1131,21 @@ def test_ship_appends_exclude_patterns_once_across_multiple_runs(env):
     lines = exclude.read_text(encoding="utf-8").splitlines()
     for pattern in ("/.agy/", "/answer.md", "/pending.md", "/.agents/"):
         assert lines.count(pattern) == 1
+
+
+# ---- 2026-12-02: optional reply field in structured output (FB-082) ----
+
+def test_optional_reply_field_is_passed_through_when_non_empty(env):
+    assert agy.SCHEMA["properties"]["reply"] == {"type": "string"}
+    assert agy.SCHEMA["required"] == ["status", "summary"]
+
+    with_reply = FakeAgy(result={**OK, "structured_output": {**OK["structured_output"], "reply": "直接回复内容"}})
+    res_with = go({"goal": "answer directly", "repo": repo(env)}, env, with_reply)
+    assert res_with["reply"] == "直接回复内容"
+
+    res_without = go({"goal": "no reply", "repo": repo(env)}, env, FakeAgy())
+    assert "reply" not in res_without
+
+    empty_reply = FakeAgy(result={**OK, "structured_output": {**OK["structured_output"], "reply": ""}})
+    res_empty = go({"goal": "empty reply", "repo": repo(env)}, env, empty_reply)
+    assert "reply" not in res_empty
