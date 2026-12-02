@@ -1,6 +1,6 @@
 ---
 name: agy-delegation
-description: Use when a task has a big, well-scoped execution part (batch edits across many files, i18n/translation, bulk text, writing tests, collecting and drafting from the wiki), when a question needs fresh web facts about everyday life (restaurants, shops, opening hours, prices, local how-tos), or when Claude's quota is past 50%. Hand that part to agy (Gemini through Google's official Antigravity CLI) with the `agy-delegate` tool; you judge, write the task, and verify.
+description: Use when a task has a big, well-scoped execution part (batch edits across many files, i18n/translation, bulk text, writing tests, collecting and drafting from the wiki), when a web research question about everyday life (restaurants, shops, hours, prices, local how-tos) is clearly too big for a few WebSearch calls, or when Claude's quota is past 50%. Hand that part to agy (Gemini through Google's official Antigravity CLI) with the `agy-delegate` tool; you judge, write the task, and verify.
 type: workflow
 triggers:
   - "交给 agy"
@@ -56,6 +56,10 @@ Don't sync other skills or MCP servers to agy. Put only the rules this task need
 
 Gemini is strong on everyday knowledge and agy has Google Search, so questions that need fresh facts from the web go to agy: restaurants and shops nearby, opening hours, prices, events, local procedures, general "how do I" knowledge. This saves Claude quota for judgment.
 
+**Only when the job is clearly large (Eric 2026-11-27).** Each delegation costs Claude about four extra turns (load this skill, write the package, read the result, clean up), and every turn re-reads the whole context. So first estimate how much you would search yourself. If a few WebSearch calls can answer it (one or two shops, one opening time, one price check), answer directly with WebSearch: it is faster and costs no more. Delegate only when the estimate is clearly larger, for example many places to compare, many sources per item, or a long write-up, or when Claude's quota is in conserve mode or above. Evidence: a two-brand Black Friday check (run `20261127-214013-4ab3`) took 193 s and 74k Gemini tokens, and reading its long report cost Claude about as much as searching directly.
+
+**Set the answer length up front.** When the question is small but you delegate anyway, say in `goal` to answer in under 300 words. If agy has already written a long result, read it as it is; do not send it back to be shortened.
+
 What agy can and cannot do (probe 2026-11-20, run `20261120-162931-3d5b`): it has `search_web` (Google Search grounding, cites sources through `vertexaisearch.cloud.google.com` redirect links). It has **no** Google Maps/Places tool and no URL fetch, so ratings and review counts arrive second-hand (Tabelog, blogs, travel sites), not live from Maps. A three-restaurant query took 86 s and 32k tokens on Hydrogen.
 
 - Package: no `repo`, `verify: "true"`, `model: gemini-4-hydrogen-high` (`gemini-3.8-flash-*` when speed matters more than care), `timeout_min: 10`. Put the person's constraints in `goal` (area, time, budget, who is coming, allergies) but no names, phone numbers or booking numbers: the question goes to Google.
@@ -79,6 +83,7 @@ What agy can and cannot do (probe 2026-11-20, run `20261120-162931-3d5b`): it ha
    | `timeout_min` | Base budget: default 30, max 180. Auto-extends by 15 min while agy makes progress (stdout or `.agy/decisions.tsv`) up to `max_min` (optional hard cap: default `max(120, timeout_min)`, max 240); stops after 10 min with no progress |
    | `extra_files` | Optional `{rel_path: content}` map (max 20 files, 200 KB total) written into `workdir` before agy starts (`.sh`/`.py` marked executable); excluded from `files_changed` and logs |
    | `fast` | Optional bool (default `false`); `true` installs the pinned agy-fast plugin (batched search/edit/check tools) into the run folder; refused unless the pinned copy, no auto-updater and the hard_rules guard are present |
+   | `ship` | Optional `true` (default `false`, requires `repo`). Opt-in only when Eric allows agy to land and deploy its own work (e.g. agent-crew's Gemini stand-in for admin/Engineer when Claude is unavailable); ordinary delegations stay unshipped so Claude reviews |
    | `requester` | `eric` or `baobao` |
 
 2. **Run it as a lone command** — no `cd`, `&&`, pipes or heredoc in the same call, or the sandbox exclusion does not apply:
@@ -91,7 +96,7 @@ What agy can and cannot do (probe 2026-11-20, run `20261120-162931-3d5b`): it ha
 
 3. **Verify.** Read `status`, `summary`, `questions`, `files_changed` (from git, not from agy), `wiki_changed`, `warning`, and `decisions`. When `decisions` is present, read that TSV first (adapted from Cursor's `pstack` `show-me-your-work`, Lauren Tan, MIT): scan each row's `evidence` pointer, spot-check key entries by opening `file:line` or re-running the cited command, and send the task back if `bad_rows` is non-empty or a `superseded` chain is unclear. Then run `verify` in `workdir` and check `git diff --stat` yourself (agy saying the tests pass does not count). Read the full `git diff` only for parts the decision log leaves unclear.
 
-4. **Land it.** agy never commits, so its work sits uncommitted in `workdir`. Good: `git add -A && git commit` there, then cherry-pick or merge it onto your branch and check `git log` (or copy the outputs). Not good: re-delegate with a sharper `goal`, or fix it yourself. Only then, as a separate command, `agy-delegate cleanup <run-id>` — cleanup refuses while the worktree has uncommitted changes; add `--discard` only when you really want them gone. Cleanup also closes the Rex pane the run opened.
+4. **Land it.** By default agy never commits, so its work sits uncommitted in `workdir`. Good: `git add -A && git commit` there, then cherry-pick or merge it onto your branch and check `git log` (or copy the outputs). Not good: re-delegate with a sharper `goal`, or fix it yourself. For `ship: true` runs, agy commits, pushes its feature branch, opens and merges the PR after checks pass, and deploys with the repo's deploy script. In either case, run `agy-delegate cleanup <run-id>` as a separate command afterwards — cleanup refuses while the worktree has uncommitted changes; add `--discard` only when you really want them gone. Cleanup also closes the Rex pane and removes any `.ship` marker.
 
 5. **Report** which part agy did and how you checked it.
 
@@ -112,7 +117,7 @@ A run costs time per step, not per token: every file read, edit and command is o
 ## Claude Code specifics
 
 - The sandbox lets this one command out through `sandbox.excludedCommands: ["agy-delegate *"]` in `~/.claude/settings.json` (agent-crew's admin has its own entry). Never add `dangerouslyDisableSandbox` to it. If it fails with `Operation not permitted`, the exclusion is missing; tell Eric.
-- Unattended `agy` runs use `--dangerously-skip-permissions` alongside `--sandbox` (Eric 2026-11-25, FB-066) because print mode soft-denies any confirmation and cancels the run; the guardrails are the worktree, the ground rules and the `hard_rules` PreToolUse hook (`~/.gemini/config/hooks.json`), which denies `git push`/`commit`, deploys and deletes outside the run folder for runs under `.agy-runs/`.
+- Unattended `agy` runs use `--dangerously-skip-permissions` alongside `--sandbox` (Eric 2026-11-25, FB-066) because print mode soft-denies any confirmation and cancels the run; the guardrails are the worktree, the ground rules and the `hard_rules` PreToolUse hook (`~/.gemini/config/hooks.json`), which denies `git push`/`commit`, deploys and deletes outside the run folder for runs under `.agy-runs/` without a `<run_id>.ship` marker. When `ship: true` creates that marker, the hook allows commits, feature-branch pushes (never `master`/`main`, no force-push or remote branch deletes), `gh pr create`/`merge`, `scripts/deploy.sh`, and read-only `kubectl`, while still blocking secret reads, global installs, deletes outside the run folder, and `gh api` writes.
 - Use the Bash tool's background mode for runs over ~8 minutes.
 
 ## Anti-patterns
