@@ -1149,3 +1149,59 @@ def test_optional_reply_field_is_passed_through_when_non_empty(env):
     empty_reply = FakeAgy(result={**OK, "structured_output": {**OK["structured_output"], "reply": ""}})
     res_empty = go({"goal": "empty reply", "repo": repo(env)}, env, empty_reply)
     assert "reply" not in res_empty
+
+
+# ---- 2026-12-03: optional wiki_skill boolean ----
+
+def test_wiki_skill_default_true_keeps_prompt_unchanged_and_records_ledger(env):
+    workdir = env.runs / "fixed-run"
+    spec_default = agy._check({"goal": "查一下", "wiki": "read"}, env)
+    spec_explicit = agy._check({"goal": "查一下", "wiki": "read", "wiki_skill": True}, env)
+    assert spec_default["wiki_skill"] is True
+    assert agy._prompt(spec_default, env, workdir) == agy._prompt(spec_explicit, env, workdir)
+
+    fake_default = FakeAgy()
+    res_default = go({"goal": "查一下", "wiki": "read"}, env, fake_default)
+    prompt_default = fake_default.calls[0]["command"][fake_default.calls[0]["command"].index("-p") + 1]
+
+    fake_explicit = FakeAgy()
+    res_explicit = go({"goal": "查一下", "wiki": "read", "wiki_skill": True}, env, fake_explicit)
+    prompt_explicit = fake_explicit.calls[0]["command"][fake_explicit.calls[0]["command"].index("-p") + 1]
+
+    expected_wiki_line = f"这个任务要用到 Eric 的 LLM Wiki（{env.wiki}）：先完整读 {env.wiki_skill}，按里面的规则查找。wiki 权限：只读，不要修改 wiki 里的任何文件。"
+    assert prompt_default.replace(res_default["workdir"], "<W>") == prompt_explicit.replace(res_explicit["workdir"], "<W>")
+    assert expected_wiki_line in prompt_default
+
+    ledger_line = json.loads((env.runs / "ledger.jsonl").read_text().splitlines()[-1])
+    assert ledger_line["wiki"] == "read"
+    assert ledger_line["wiki_skill"] is True
+
+
+def test_wiki_skill_false_omits_skill_path_and_keeps_mode_wording(env):
+    fake_read = FakeAgy()
+    go({"goal": "查一下", "wiki": "read", "wiki_skill": False}, env, fake_read)
+    cmd_read = fake_read.calls[0]["command"]
+    prompt_read = cmd_read[cmd_read.index("-p") + 1]
+    assert [cmd_read[i + 1] for i, a in enumerate(cmd_read) if a == "--add-dir"] == [str(env.wiki)]
+    assert str(env.wiki) in prompt_read
+    assert str(env.wiki_skill) not in prompt_read
+    assert "先完整读" not in prompt_read
+    assert "只读，不要修改 wiki 里的任何文件" in prompt_read
+    for name in ("index.md", "schema.md", "log.md"):
+        assert name in prompt_read
+    ledger_line = json.loads((env.runs / "ledger.jsonl").read_text().splitlines()[-1])
+    assert ledger_line["wiki"] == "read"
+    assert ledger_line["wiki_skill"] is False
+
+    fake_write = FakeAgy()
+    go({"goal": "记一下", "wiki": "write", "wiki_skill": False}, env, fake_write)
+    prompt_write = fake_write.calls[0]["command"][fake_write.calls[0]["command"].index("-p") + 1]
+    assert str(env.wiki) in prompt_write
+    assert str(env.wiki_skill) not in prompt_write
+    assert "可以按 skill 的规则新建或修改页面" in prompt_write
+
+
+def test_wiki_skill_rejects_non_bool(env):
+    for bad in ("true", "false", 1, 0, None, []):
+        with pytest.raises(agy.TaskError, match="wiki_skill"):
+            agy._check({"goal": "x", "wiki": "read", "wiki_skill": bad}, env)
