@@ -466,6 +466,9 @@ def _check(task: dict, paths: Paths) -> dict:
         raise TaskError(f"max_min 要在 {minutes} 到 {MAX_CAP_MINUTES} 之间")
     if task.get("wiki") not in (None, "read", "write"):
         raise TaskError("wiki 只能是 read 或 write")
+    wiki_skill = task.get("wiki_skill", True)
+    if not isinstance(wiki_skill, bool):
+        raise TaskError("wiki_skill 必须是布尔值")
     repo = None
     if task.get("repo"):
         repo = Path(task["repo"]).expanduser()
@@ -496,7 +499,7 @@ def _check(task: dict, paths: Paths) -> dict:
     if fast:
         extra_files |= _fast_plugin_files(extra_files)
     return {"goal": task["goal"].strip(), "model": model, "minutes": minutes, "max_min": max_min,
-            "wiki": task.get("wiki"), "repo": repo, "files": files, "extra_files": extra_files,
+            "wiki": task.get("wiki"), "wiki_skill": wiki_skill, "repo": repo, "files": files, "extra_files": extra_files,
             "fast": fast, "rules": rules, "verify": task.get("verify"), "requester": task.get("requester", ""),
             "ship": ship}
 
@@ -565,7 +568,10 @@ def _prompt(spec: dict, paths: Paths, workdir: Path) -> str:
         parts.append(f"验收命令：`{spec['verify']}`")
     if spec["wiki"]:
         mode = "可以按 skill 的规则新建或修改页面" if spec["wiki"] == "write" else "只读，不要修改 wiki 里的任何文件"
-        parts.append(f"这个任务要用到 Eric 的 LLM Wiki（{paths.wiki}）：先完整读 {paths.wiki_skill}，按里面的规则查找。wiki 权限：{mode}。")
+        if spec["wiki_skill"]:
+            parts.append(f"这个任务要用到 Eric 的 LLM Wiki（{paths.wiki}）：先完整读 {paths.wiki_skill}，按里面的规则查找。wiki 权限：{mode}。")
+        else:
+            parts.append(f"这个任务要用到 Eric 的 LLM Wiki（{paths.wiki}）：只用绝对路径打开任务需要的页面，不要先读 skill、index.md、schema.md 或 log.md。wiki 权限：{mode}。")
     parts.append(GROUND_RULES_SHIP if spec["ship"] else GROUND_RULES)
     return "\n\n".join(parts)
 
@@ -762,7 +768,7 @@ def _ledger(paths: Paths, spec: dict, result: dict) -> None:
     line = {"at": datetime.now(JST).isoformat(timespec="seconds"), "run_id": result["run_id"], "requester": spec["requester"],
             "goal": spec["goal"][:200], "model": result["model"],
             "conversation_id": result.get("conversation_id"), "timing": result.get("timing"), "fallback_from": result.get("fallback_from"), "repo": result["repo"], "wiki": spec["wiki"],
-            "fast": spec["fast"],
+            "wiki_skill": spec["wiki_skill"], "fast": spec["fast"],
             "status": result["status"], "seconds": result["seconds"], "tokens": result.get("tokens"),
             "files_changed": len(result["files_changed"])}
     _log(paths.runs / "ledger.jsonl", line)
