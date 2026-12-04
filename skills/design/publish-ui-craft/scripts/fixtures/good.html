@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JLPT N2 Weekly Study Plan</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+  <script>
+    (function () {
+      var g = new URLSearchParams(location.search).get('grammar');
+      document.documentElement.dataset.grammar = g === 'google' ? 'google' : 'apple';
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #FFFFFF;
+      --surface: #F5F5F7;
+      --surface-2: #EBEBF0;
+      --ink: #1D1D1F;
+      --muted: #6E6E73;
+      --hairline: #E0E0E0;
+      --accent: #0066CC;
+      --accent-hover: #0055AA;
+      --link: #0066CC;
+      --focus: #0071E3;
+      --on-accent: #FFFFFF;
+      --radius-card: 18px;
+      --radius-btn: 8px;
+      --radius-pill: 9999px;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Inter", "Noto Sans JP", "Noto Sans SC", sans-serif;
+      --body-size: 17px;
+      --body-lh: 1.47;
+      --head-w: 600;
+    }
+    [data-grammar="google"] {
+      --bg: #F8F9FA;
+      --surface: #FFFFFF;
+      --surface-2: #ECEFF4;
+      --ink: #1F1F1F;
+      --muted: #444746;
+      --hairline: #C4C7C5;
+      --accent: #1A73E8;
+      --accent-hover: #0B57D0;
+      --link: #0B57D0;
+      --focus: #0B57D0;
+      --radius-card: 16px;
+      --radius-btn: 12px;
+      --font-sans: "Google Sans Flex", "Noto Sans JP", "Noto Sans SC", system-ui, sans-serif;
+      --body-size: 16px;
+      --body-lh: 1.5;
+      --head-w: 500;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; overflow-x: clip; }
+    html { scroll-padding-block-start: 72px; }
+    body {
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: var(--body-size);
+      line-height: var(--body-lh);
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--hairline); margin-bottom: 32px; }
+    .brand { font-weight: 700; font-size: 18px; }
+    .switch { display: flex; gap: 8px; }
+    h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.15; font-weight: var(--head-w); text-wrap: balance; margin: 0 0 12px; }
+    h2 { font-size: 22px; line-height: 1.25; font-weight: var(--head-w); text-wrap: balance; margin: 0 0 12px; }
+    p { max-width: 65ch; text-wrap: pretty; margin: 0 0 16px; color: var(--ink); }
+    .muted { color: var(--muted); }
+    a { color: var(--link); text-underline-offset: 3px; }
+    .actions { display: flex; flex-wrap: nowrap; gap: 8px; margin: 20px 0 32px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 44px; min-width: 44px; height: 44px; padding: 0 14px;
+      border: 1px solid var(--hairline); border-radius: var(--radius-btn);
+      background: var(--surface); color: var(--ink);
+      font-family: inherit; font-size: 14px; font-weight: var(--head-w);
+      white-space: nowrap; cursor: pointer;
+      transition: background-color 150ms ease-out, transform 150ms ease-out;
+    }
+    .btn[aria-pressed="true"], .btn-primary {
+      background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+    }
+    .btn-primary { border-radius: var(--radius-pill); }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 24px; }
+    @media (max-width: 600px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+    .card { background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius-card); padding: 24px; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--hairline); }
+    th { font-weight: 600; color: var(--muted); font-size: 14px; }
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+    input[type="text"] {
+      width: 100%; min-height: 44px; padding: 8px 12px;
+      font-family: inherit; font-size: 16px; color: var(--ink);
+      background: var(--bg); border: 1px solid var(--hairline); border-radius: var(--radius-btn);
+    }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    @media (hover: hover) {
+      .btn:hover { background: var(--surface-2); }
+      .btn[aria-pressed="true"]:hover, .btn-primary:hover { background: var(--accent-hover); }
+    }
+    @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <span class="brand">JLPT N2 Study</span>
+      <div class="switch" role="group" aria-label="Design grammar">
+        <button type="button" class="btn" id="btn-apple" aria-pressed="true">Apple</button>
+        <button type="button" class="btn" id="btn-google" aria-pressed="false">Google</button>
+      </div>
+    </header>
+    <main>
+      <h1>日本語 N2 週次学習計画</h1>
+      <p>Focus this week on 語彙, 文法, and 聴解 pacing across seven sessions. Review the <a href="#schedule">weekly hour breakdown</a> before logging today's drill.</p>
+      <div class="actions">
+        <button type="button" class="btn btn-primary">今日复习</button>
+        <button type="button" class="btn">模考计时</button>
+        <button type="button" class="btn">导出计划</button>
+      </div>
+      <div class="grid">
+        <section class="card" id="schedule">
+          <h2>Module Allocation</h2>
+          <table>
+            <thead><tr><th>Section</th><th>Hours</th><th>Target</th></tr></thead>
+            <tbody>
+              <tr><td>文字・語彙 (Kanji)</td><td>4.5h</td><td>82%</td></tr>
+              <tr><td>文法・読解 (Grammar)</td><td>6.0h</td><td>76%</td></tr>
+              <tr><td>聴解 (Listening)</td><td>4.0h</td><td>80%</td></tr>
+            </tbody>
+          </table>
+        </section>
+        <section class="card">
+          <h2>Quick Note</h2>
+          <label for="note-input">Add a weak grammar point (press Enter)</label>
+          <input id="note-input" type="text" placeholder="例：〜にもかかわらず">
+          <p class="muted" id="note-status" style="margin-top: 12px; margin-bottom: 0;">0 items added this session.</p>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script>
+    (function () {
+      var btnA = document.getElementById('btn-apple');
+      var btnG = document.getElementById('btn-google');
+      function sync(mode, pushUrl) {
+        document.documentElement.dataset.grammar = mode;
+        btnA.setAttribute('aria-pressed', mode === 'apple' ? 'true' : 'false');
+        btnG.setAttribute('aria-pressed', mode === 'google' ? 'true' : 'false');
+        if (pushUrl) {
+          var u = new URL(location.href);
+          u.searchParams.set('grammar', mode);
+          history.replaceState(null, '', u.toString());
+        }
+      }
+      sync(document.documentElement.dataset.grammar || 'apple', false);
+      btnA.addEventListener('click', function () { sync('apple', true); });
+      btnG.addEventListener('click', function () { sync('google', true); });
+
+      var input = document.getElementById('note-input');
+      var status = document.getElementById('note-status');
+      var count = 0;
+      input.addEventListener('keydown', function (e) {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter' && input.value.trim()) {
+          count += 1;
+          status.textContent = count + ' item(s) added: ' + input.value.trim();
+          input.value = '';
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
