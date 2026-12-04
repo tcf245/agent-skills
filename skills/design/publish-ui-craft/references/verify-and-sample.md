@@ -162,6 +162,7 @@ node verify-html.mjs <file.html|http(s)-url> [--out <dir>] [--query k=v]... [--f
 - **Outputs:** writes `<base>[-<query>]-1280.png`, `<base>[-<query>]-390.png`, and `<base>[-<query>].json` into `./verify-out/<base>` (or `--out <dir>`). Report JSON contains `{ input, query, generatedBy, static, viewports, result }` with deterministic ordering and no timestamps.
 - **Exit codes:** `0` pass (warnings allowed), `1` any check failed, `2` bad CLI arguments, missing input file, or browser launch failure.
 - **macOS sandbox note:** Chromium cannot launch inside the Claude Code / `agy` sandbox; run `npm install`, `npx playwright install chromium-headless-shell`, and `node verify-html.mjs` outside the sandbox.
+- **False-positive exclusions:** closed `<details>` content outside `<summary>` is treated as hidden; checkboxes/radios measure their associated `<label>` bounding box for `touch`; `inputs` checks only text-entry controls (`textarea`, `select`, and `input` types `text`, `search`, `email`, `url`, `tel`, `password`, `number`, `date`, `datetime-local`, `month`, `time`, `week`, or missing type).
 
 | Check ID | Scope | Pass / Fail / Warn Rule |
 |----------|-------|-------------------------|

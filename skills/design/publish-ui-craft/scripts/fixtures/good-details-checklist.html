@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kyoto Trip Plan</title>
+  <style>
+    :root {
+      --bg: #FFFFFF;
+      --surface: #F5F5F7;
+      --ink: #1D1D1F;
+      --hairline: #E0E0E0;
+      --focus: #0071E3;
+      --radius-card: 18px;
+      --radius-btn: 8px;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; overflow-x: clip; }
+    body {
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 17px;
+      line-height: 1.47;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.15; font-weight: 600; margin: 0 0 16px; }
+    h2 { font-size: 22px; line-height: 1.25; font-weight: 600; margin: 0 0 12px; }
+    p { max-width: 65ch; margin: 0 0 12px; color: var(--ink); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-card);
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    details {
+      border-bottom: 1px solid var(--hairline);
+    }
+    details:last-child { border-bottom: 0; }
+    summary {
+      display: flex;
+      align-items: center;
+      min-height: 48px;
+      padding: 12px 4px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .day-body { padding: 0 4px 12px; }
+    .checklist { display: flex; flex-direction: column; gap: 4px; }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 48px;
+      padding: 12px 8px;
+      border-radius: var(--radius-btn);
+      cursor: pointer;
+    }
+    .row input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      margin: 0;
+      flex: 0 0 auto;
+    }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <h1>Kyoto 3-Day Itinerary</h1>
+    <section class="card">
+      <h2>Daily Schedule</h2>
+      <details>
+        <summary>Day 1 — Higashiyama Walk</summary>
+        <div class="day-body">
+          <p>Arrive at Kyoto Station and walk from Kiyomizu-dera through Ninenzaka to Gion before dinner.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Day 2 — Arashiyama Morning</summary>
+        <div class="day-body">
+          <p>Take the first JR Sagano train to Saga-Arashiyama for the bamboo grove and Tenryu-ji garden.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Day 3 — Fushimi Inari &amp; Uji</summary>
+        <div class="day-body">
+          <p>Climb Fushimi Inari early, then continue south on the Nara Line to visit Byodoin in Uji.</p>
+        </div>
+      </details>
+    </section>
+    <section class="card">
+      <h2>Packing Checklist</h2>
+      <div class="checklist">
+        <label class="row"><input type="checkbox"> ICOCA transit card</label>
+        <label class="row"><input type="checkbox"> Portable charger and cable</label>
+        <label class="row"><input type="checkbox"> Comfortable walking shoes</label>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
