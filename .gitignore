@@ -26,3 +26,4 @@ venv/
 # Build / cache
 **/.cache/
 node_modules/
+skills/design/publish-ui-craft/scripts/verify-out/

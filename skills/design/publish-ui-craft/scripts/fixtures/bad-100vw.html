@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JLPT N2 Study (100vw Overflow Fixture)</title>
+  <script>
+    document.documentElement.dataset.grammar = 'apple';
+  </script>
+  <style>
+    :root {
+      --bg: #FFFFFF; --surface: #F5F5F7; --surface-2: #EBEBF0; --ink: #1D1D1F; --muted: #6E6E73;
+      --hairline: #E0E0E0; --accent: #0066CC; --accent-hover: #0055AA; --link: #0066CC;
+      --focus: #0071E3; --on-accent: #FFFFFF; --radius-card: 18px; --radius-btn: 8px; --radius-pill: 9999px;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Inter", "Noto Sans JP", "Noto Sans SC", sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body { min-height: 100dvh; background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 17px; line-height: 1.47; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+    .band { width: 100vw; padding: 0 24px; box-sizing: content-box; background: var(--surface); margin-top: 24px; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+    h1 { font-size: 32px; line-height: 1.15; font-weight: 600; text-wrap: balance; margin: 0 0 12px; }
+    p { max-width: 65ch; text-wrap: pretty; margin: 0 0 16px; }
+    a { color: var(--link); }
+    .actions { display: flex; flex-wrap: nowrap; gap: 8px; margin: 20px 0; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 44px; min-width: 44px; height: 44px; padding: 0 14px;
+      border: 1px solid var(--hairline); border-radius: var(--radius-btn);
+      background: var(--surface); color: var(--ink); font-family: inherit; font-size: 14px; white-space: nowrap;
+    }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); border-radius: var(--radius-pill); }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <main>
+      <h1>日本語 N2 週次学習計画</h1>
+      <p>Focus this week on 語彙, 文法, and 聴解 pacing across seven sessions. Check the <a href="#band">summary band</a> below.</p>
+      <div class="actions">
+        <button type="button" class="btn btn-primary">今日复习</button>
+        <button type="button" class="btn">模考计时</button>
+        <button type="button" class="btn">导出计划</button>
+      </div>
+    </main>
+  </div>
+  <section class="band" id="band">
+    <p style="padding: 16px 0; margin: 0;">Full-bleed band overflowing the 390px viewport.</p>
+  </section>
+</body>
+</html>

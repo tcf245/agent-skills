@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hans" data-grammar="google">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JLPT N2 Study (Missing Font Fixture)</title>
+  <style>
+    :root {
+      --bg: #F8F9FA; --surface: #FFFFFF; --ink: #1F1F1F; --hairline: #C4C7C5;
+      --accent: #1A73E8; --link: #0B57D0; --focus: #0B57D0; --on-accent: #FFFFFF;
+      --font-sans: "Google Sans Flex", "Noto Sans JP", "Noto Sans SC", system-ui, sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; overflow-x: clip; }
+    body { min-height: 100dvh; background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 16px; line-height: 1.5; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { font-size: 32px; line-height: 1.15; font-weight: 500; margin: 0 0 12px; }
+    p { max-width: 65ch; margin: 0 0 16px; }
+    a { color: var(--link); }
+    .actions { display: flex; flex-wrap: nowrap; gap: 8px; margin: 20px 0; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 44px; min-width: 44px; height: 44px; padding: 0 14px;
+      border: 1px solid var(--hairline); border-radius: 12px;
+      background: var(--surface); color: var(--ink); font-family: inherit; font-size: 14px; white-space: nowrap;
+    }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); border-radius: 9999px; }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <main>
+      <h1>日本語 N2 週次学習計画</h1>
+      <p>Google mode without any Google Fonts stylesheet or @font-face causes silent fallback. See <a href="#top">details</a>.</p>
+      <div class="actions">
+        <button type="button" class="btn btn-primary">今日复习</button>
+        <button type="button" class="btn">模考计时</button>
+        <button type="button" class="btn">导出计划</button>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
