@@ -99,7 +99,8 @@ def iter_skill_files(targets: list[str]) -> list[Path]:
     for raw in targets:
         path = Path(raw)
         if path.is_dir():
-            files.extend(sorted(path.rglob("SKILL.md")))
+            # Skip vendored packages (a skill's scripts/node_modules can ship its own SKILL.md files).
+            files.extend(sorted(p for p in path.rglob("SKILL.md") if "node_modules" not in p.parts))
         elif path.is_file():
             files.append(path)
     return files

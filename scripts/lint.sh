@@ -108,7 +108,7 @@ while IFS= read -r f; do
     missing="${missing}${f}: frontmatter name '${fm_name}' does not match directory '${dir_name}'
 "
   fi
-done < <(find skills -name 'SKILL.md' | sort)
+done < <(find skills -mindepth 3 -maxdepth 3 -name 'SKILL.md' | sort)
 
 if [ -n "$missing" ]; then
   report "frontmatter completeness:"

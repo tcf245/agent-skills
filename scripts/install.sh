@@ -135,7 +135,7 @@ link_skill_dirs() {
         log "linked $consumer_target -> $agents_target"
       fi
     done
-  done < <(find "$REPO_ROOT/skills" -name 'SKILL.md' | sort)
+  done < <(find "$REPO_ROOT/skills" -mindepth 3 -maxdepth 3 -name 'SKILL.md' | sort)
 }
 
 splice_into_file() {
