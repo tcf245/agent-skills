@@ -91,9 +91,11 @@ GROUND_RULES = """规则（必须遵守）：
 - 做完后自己检查结果；给了验收命令就运行它，在 verification 里写命令和结果。
 - 信息不够或需要决定时不要猜：status 写 needs_input，在 questions 里写问题。
 - summary 简短：做了什么、没做什么、要注意什么。
-- 改动超过 3 步时，在当前目录的 .agy/decisions.tsv 维护决策日志：第一行表头 ts\\tphase\\tdecision\\twhy\\tevidence\\tresult 六列，制表符分隔；每做一个决定追加一行（ts 用 ISO 时间；phase 如 read/plan/edit/verify；evidence 写证据指针，如 文件:行号、命令和它的结果摘要；result 写 ok/failed/superseded 等）；只追加，发现之前的决定错了就加一行新的写明覆盖哪一行，不改不删旧行。
+- 改动超过 3 步时，在当前目录的 .agy/decisions.tsv 记决策日志：第一行表头 ts\\tphase\\tdecision\\twhy\\tevidence\\tresult 六列，制表符分隔；每个决定一行（ts 用 ISO 时间；phase 如 read/plan/edit/verify；evidence 写证据指针，如 文件:行号、命令和它的结果摘要；result 写 ok/failed/superseded 等）；只追加，发现之前的决定错了就加一行新的写明覆盖哪一行，不改不删旧行。做的过程中不要单独为它写文件，在验收通过后最后一次性写入（和最后的改动放在同一次写入里更好）。
 
 效率（每多一步就多等一轮模型，按这些做）：
+- 按轮计时，目标是 6~10 轮做完：第 1 轮用一次 batch_search 或一条 cat/sed 读完所有需要的文件（不要逐个文件读）；第 2 轮一次写完所有改动（有 apply_edits 就用一次 apply_edits，bestEffort: true）；然后跑一次相关测试，失败才再改一次；最后跑一次完整验收。
+- 不要用规划和进度工具（update_steps、plan mode、manage_task），直接做；测试在前台跑完，不要转后台再去轮询。
 - 任务给了方案或文件就照做、只读这些；够用就停，不要通读仓库，同一个文件不要重复读。
 - 合并步骤：几个文件用一条命令一起读（cat、sed -n），几项检查放进一条命令；同一个文件的多处改动合成一次写入，不要连着小改。
 - 测试自己跑：和改动相关的用例与全量，哪个快跑哪个（整套一分钟内跑完就直接跑全量）；最后只跑一次完整的验收命令，不要重复跑整套，也不要加跑任务没要求的检查。
