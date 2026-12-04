@@ -79,6 +79,25 @@ const cases = [
       return null;
     },
   },
+  {
+    name: 'good-details-checklist',
+    file: 'good-details-checklist.html',
+    args: [],
+    expectExit: 0,
+    assert(r) {
+      return r.result === 'pass' ? null : `expected result=pass, got ${r.result}`;
+    },
+  },
+  {
+    name: 'bad-checklist',
+    file: 'bad-checklist.html',
+    args: [],
+    expectExit: 1,
+    assert(r) {
+      const st = checkStatus(r, '390x844', 'touch');
+      return st === 'fail' ? null : `expected 390x844 touch=fail, got ${st}`;
+    },
+  },
 ];
 
 let failures = 0;

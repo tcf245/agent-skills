@@ -88,7 +88,12 @@ async function runViewportChecks(page, vp, cliFonts) {
         return parts.join(' > ') || el.tagName.toLowerCase();
       }
 
+      function isClosedDetailsBody(el) {
+        return Boolean(el.closest('details:not([open])') && !el.closest('summary'));
+      }
+
       function isVisible(el) {
+        if (isClosedDetailsBody(el)) return false;
         for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
           const cs = getComputedStyle(cur);
           if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return false;
@@ -208,7 +213,7 @@ async function runViewportChecks(page, vp, cliFonts) {
         if (clipOffenders.length >= 5) break;
       }
       if (clipOffenders.length < 5) {
-        const textEls = [...document.querySelectorAll('body *')].filter((el) => !IGNORE_TAGS.has(el.tagName) && hasDirectText(el) && isVisible(el));
+        const textEls = [...document.querySelectorAll('body *')].filter((el) => !IGNORE_TAGS.has(el.tagName) && hasDirectText(el) && isVisible(el) && !isClosedDetailsBody(el));
         const seen = new Set();
         const stepH = window.innerHeight || 800, maxY = document.documentElement.scrollHeight;
         for (let step = 0, y = 0; step < 15 && y < maxY && clipOffenders.length < 5; step++, y += stepH) {
@@ -234,6 +239,14 @@ async function runViewportChecks(page, vp, cliFonts) {
       const clippingCheck = { id: 'clipping', status: clipOffenders.length > 0 ? 'fail' : 'pass', offenders: clipOffenders.slice(0, 5) };
 
       // 5. touch
+      function getTouchTarget(el) {
+        if (el.tagName !== 'INPUT') return el;
+        const type = (el.getAttribute('type') || 'text').trim().toLowerCase();
+        if (type !== 'checkbox' && type !== 'radio') return el;
+        const label = el.closest('label') || (el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null);
+        return label && isVisible(label) ? label : el;
+      }
+
       const touchOffenders = [];
       for (const el of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [role=tab], [tabindex]:not([tabindex="-1"])')) {
         if (!isVisible(el)) continue;
@@ -241,9 +254,10 @@ async function runViewportChecks(page, vp, cliFonts) {
           const block = el.closest('p, li, td, dd');
           if (block && block.textContent.trim().length > el.textContent.trim().length) continue;
         }
-        const r = el.getBoundingClientRect();
+        const target = getTouchTarget(el);
+        const r = target.getBoundingClientRect();
         if (r.width < 43.9 || r.height < 43.9) {
-          touchOffenders.push({ selector: cssPath(el), detail: `size ${r.width.toFixed(1)}x${r.height.toFixed(1)}px < 44x44px` });
+          touchOffenders.push({ selector: cssPath(target), detail: `size ${r.width.toFixed(1)}x${r.height.toFixed(1)}px < 44x44px` });
         }
       }
       const touchCheck = { id: 'touch', status: touchOffenders.length > 0 ? (isMobileVp ? 'fail' : 'warn') : 'pass', offenders: touchOffenders.slice(0, 5) };
@@ -303,9 +317,18 @@ async function runViewportChecks(page, vp, cliFonts) {
 
       // 7. inputs (390x844 only)
       if (isMobileVp) {
+        const TEXT_INPUT_TYPES = new Set([
+          'text', 'search', 'email', 'url', 'tel', 'password', 'number',
+          'date', 'datetime-local', 'month', 'time', 'week',
+        ]);
         const inputOffenders = [];
-        for (const el of document.querySelectorAll('input:not([type=hidden]), select, textarea')) {
+        for (const el of document.querySelectorAll('input, select, textarea')) {
           if (!isVisible(el)) continue;
+          if (el.tagName === 'INPUT') {
+            const rawType = el.getAttribute('type');
+            const type = rawType ? rawType.trim().toLowerCase() : 'text';
+            if (!TEXT_INPUT_TYPES.has(type)) continue;
+          }
           const fsPx = parseFloat(getComputedStyle(el).fontSize);
           if (fsPx < 16) inputOffenders.push({ selector: cssPath(el), detail: `font-size ${fsPx}px < 16px (triggers iOS zoom)` });
         }
