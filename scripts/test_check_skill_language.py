@@ -96,3 +96,15 @@ Keep instructions concise and direct.
     assert (count, first_line) == (2, 9)
     assert main([str(skill_path)]) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_skill_files_inside_node_modules_are_skipped(tmp_path: Path) -> None:
+    """A skill's scripts/node_modules (e.g. playwright-core) ships its own SKILL.md files; they are not our skills."""
+    from check_skill_language import iter_skill_files
+
+    own = _write_skill(tmp_path, "# Demo\n\nEnglish body.\n")
+    vendored = own.parent / "scripts" / "node_modules" / "pkg" / "skills" / "x" / "SKILL.md"
+    vendored.parent.mkdir(parents=True)
+    vendored.write_text("---\nname: x\ndescription: x\n---\n", encoding="utf-8")
+
+    assert iter_skill_files([str(tmp_path / "skills")]) == [own]
