@@ -145,6 +145,16 @@ def test_the_prompt_carries_the_efficiency_rules(env):
         assert rule in prompt, rule
 
 
+def test_the_prompt_sets_a_few_turn_rhythm_and_keeps_the_decision_log(env):
+    """2026-12-04 replay benchmark: this rhythm halved turns (37 -> 18-20) with tests still green."""
+    for ship in (False, True):
+        fake = FakeAgy()
+        go({"goal": "改一个函数", "repo": repo(env), **({"ship": True} if ship else {})}, env, fake)
+        prompt = fake.calls[0]["command"][fake.calls[0]["command"].index("-p") + 1]
+        for rule in ("第 1 轮", "一次写完所有改动", "update_steps", "plan mode", "最后一次性写入", "decisions.tsv"):
+            assert rule in prompt, (ship, rule)
+
+
 def test_the_prompt_carries_the_repo_conventions_rule(env):
     fake = FakeAgy()
     go({"goal": "改一个函数", "repo": repo(env)}, env, fake)
