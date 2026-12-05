@@ -6,6 +6,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT_REAL="$(cd "$REPO_ROOT" && pwd -P)"
 AGENTS_SKILLS_DIR="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"
 CC_SKILLS_DIR="${CC_SKILLS_DIR:-$HOME/.claude/skills}"
 GEMINI_SKILLS_DIR="${GEMINI_SKILLS_DIR:-$HOME/.gemini/skills}"
@@ -38,8 +39,9 @@ Installs native skill symlinks and minimal agent config blocks:
        (backs up any existing real directory to ~/.agents/skills/.replaced-YYYYmmdd/<name>)
      - Symlinks ~/.claude/skills/<name> -> ~/.agents/skills/<name>
      - Symlinks ~/.gemini/skills/<name> -> ~/.agents/skills/<name>
-  2. Removes legacy ~/.claude/skills/agent-skills and ~/.config/agent-skills if present.
-  3. Splices minimal dist/{CLAUDE,AGENTS,GEMINI}.md blocks (# === agent-skills BEGIN/END ===)
+  2. Removes dangling symlinks in those directories that point into this repo.
+  3. Removes legacy ~/.claude/skills/agent-skills and ~/.config/agent-skills if present.
+  4. Splices minimal dist/{CLAUDE,AGENTS,GEMINI}.md blocks (# === agent-skills BEGIN/END ===)
      into ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, and ~/.gemini/GEMINI.md.
 USAGE
       exit 0
@@ -169,9 +171,60 @@ splice_into_file() {
   log "wrote $target"
 }
 
+resolve_symlink_target() {
+  local current="$1"
+  local hops=0
+  local link_target dir_part base_part parent_real
+  while [ -L "$current" ] && [ "$hops" -lt 10 ]; do
+    link_target="$(readlink "$current")"
+    case "$link_target" in
+      /*)
+        current="$link_target"
+        ;;
+      *)
+        dir_part="$(dirname "$current")"
+        current="$dir_part/$link_target"
+        ;;
+    esac
+    hops=$((hops + 1))
+  done
+  dir_part="$(dirname "$current")"
+  base_part="$(basename "$current")"
+  if [ -d "$dir_part" ]; then
+    parent_real="$(cd "$dir_part" 2>/dev/null && pwd -P)" || parent_real="$dir_part"
+    printf '%s/%s\n' "$parent_real" "$base_part"
+  else
+    printf '%s\n' "$current"
+  fi
+}
+
+cleanup_dangling_links() {
+  local dir entry target
+  # Scan consumer dirs before AGENTS_SKILLS_DIR so chains (CC/GEMINI -> AGENTS -> repo) still resolve.
+  for dir in "$CC_SKILLS_DIR" "$GEMINI_SKILLS_DIR" "$AGENTS_SKILLS_DIR"; do
+    [ -d "$dir" ] || continue
+    for entry in "$dir"/*; do
+      [ -L "$entry" ] || continue
+      [ -e "$entry" ] && continue
+      target="$(resolve_symlink_target "$entry")"
+      case "$target" in
+        "$REPO_ROOT"/*|"$REPO_ROOT_REAL"/*)
+          if [ "$DRY_RUN" -eq 1 ]; then
+            log "rm $entry (dangling -> $target)"
+          else
+            rm "$entry"
+            log "removed dangling symlink $entry -> $target"
+          fi
+          ;;
+      esac
+    done
+  done
+}
+
 ensure_built
 cleanup_legacy
 link_skill_dirs
+cleanup_dangling_links
 
 case "$PLATFORM" in
   cc)

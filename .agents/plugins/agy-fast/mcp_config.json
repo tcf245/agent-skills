@@ -1,0 +1,30 @@
+{
+  "mcpServers": {
+    "fast": {
+      "command": "/opt/homebrew/bin/node",
+      "args": [
+        "/Users/eric/workspace/.agy-tools/agy-fast-e707467/dist/mcp-server.mjs"
+      ],
+      "env": {
+        "AGY_FAST_AUTO_UPDATE": "off"
+      },
+      "tools": {
+        "batch_search": {
+          "eager": true
+        },
+        "apply_edits": {
+          "eager": true
+        },
+        "read_slices": {
+          "eager": true
+        },
+        "quick_outline": {
+          "eager": true
+        },
+        "run_checks": {
+          "eager": true
+        }
+      }
+    }
+  }
+}
