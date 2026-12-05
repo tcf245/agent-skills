@@ -98,6 +98,31 @@ const cases = [
       return st === 'fail' ? null : `expected 390x844 touch=fail, got ${st}`;
     },
   },
+  {
+    name: 'bad-a11y',
+    file: 'bad-a11y.html',
+    args: [],
+    expectExit: 1,
+    assert(r) {
+      const doc = r.document?.status;
+      const rm = r['reduced-motion']?.status;
+      const l1280 = checkStatus(r, '1280x800', 'labels');
+      const l390 = checkStatus(r, '390x844', 'labels');
+      if (doc !== 'fail' || rm !== 'fail' || l1280 !== 'fail' || l390 !== 'fail') {
+        return `expected document=fail, reduced-motion=fail, labels=fail (both viewports), got document=${doc}, reduced-motion=${rm}, 1280=${l1280}, 390=${l390}`;
+      }
+      return null;
+    },
+  },
+  {
+    name: 'good-bespoke',
+    file: 'good-bespoke.html',
+    args: ['--query', 'grammar=bespoke'],
+    expectExit: 0,
+    assert(r) {
+      return r.result === 'pass' ? null : `expected result=pass, got ${r.result}`;
+    },
+  },
 ];
 
 let failures = 0;

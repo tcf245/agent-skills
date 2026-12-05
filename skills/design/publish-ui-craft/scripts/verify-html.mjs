@@ -64,6 +64,135 @@ function runStaticChecks(source) {
   return { id: 'static', status: 'pass', offenders: [] };
 }
 
+async function runDocumentCheck(page) {
+  return page.evaluate(() => {
+    const offenders = [];
+    const lang = (document.documentElement.getAttribute('lang') || '').trim();
+    if (!lang) {
+      offenders.push({
+        selector: 'html',
+        detail: 'missing or empty lang attribute; add e.g. <html lang="en"> for screen readers',
+      });
+    }
+
+    const titleEl = document.querySelector('head > title');
+    const title = (document.title || '').trim();
+    if (!title) {
+      offenders.push({
+        selector: titleEl ? 'head > title' : 'head',
+        detail: 'missing or empty <title>; add a descriptive <title> inside <head>',
+      });
+    }
+
+    const vpMeta = document.querySelector('meta[name="viewport"]');
+    const vpContent = vpMeta ? (vpMeta.getAttribute('content') || '').trim() : '';
+    if (!vpMeta || !vpContent) {
+      offenders.push({
+        selector: vpMeta ? 'meta[name="viewport"]' : 'head',
+        detail: 'missing <meta name="viewport">; add <meta name="viewport" content="width=device-width, initial-scale=1">',
+      });
+    } else {
+      const directives = new Map();
+      for (const part of vpContent.split(/[,;]/)) {
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        const eq = trimmed.indexOf('=');
+        if (eq > 0) {
+          directives.set(trimmed.slice(0, eq).trim().toLowerCase(), trimmed.slice(eq + 1).trim().toLowerCase());
+        }
+      }
+      if (directives.get('width') !== 'device-width') {
+        offenders.push({
+          selector: 'meta[name="viewport"]',
+          detail: 'viewport missing width=device-width; set content="width=device-width, initial-scale=1"',
+        });
+      }
+      const userScalable = directives.get('user-scalable');
+      if (userScalable === 'no' || userScalable === '0') {
+        offenders.push({
+          selector: 'meta[name="viewport"]',
+          detail: `viewport disables zoom (user-scalable=${userScalable}); remove user-scalable restriction`,
+        });
+      }
+      const maxScaleRaw = directives.get('maximum-scale');
+      if (maxScaleRaw !== undefined) {
+        const maxScale = Number(maxScaleRaw);
+        if (Number.isFinite(maxScale) && maxScale < 2) {
+          offenders.push({
+            selector: 'meta[name="viewport"]',
+            detail: `viewport restricts zoom (maximum-scale=${maxScaleRaw} < 2); raise to >= 2 or remove maximum-scale`,
+          });
+        }
+      }
+    }
+
+    return {
+      id: 'document',
+      status: offenders.length > 0 ? 'fail' : 'pass',
+      offenders: offenders.slice(0, 5),
+    };
+  });
+}
+
+async function runReducedMotionCheck(browser, targetUrl) {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    const page = await context.newPage();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(targetUrl, { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(300);
+
+    return await page.evaluate(() => {
+      function cssPath(el) {
+        if (!el || el === document.documentElement) return 'html';
+        if (el === document.body) return 'body';
+        const parts = [];
+        for (let cur = el; cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement && parts.length < 4; cur = cur.parentElement) {
+          if (cur.id) { parts.unshift(`#${cur.id}`); break; }
+          let seg = cur.tagName.toLowerCase();
+          if (cur.classList.length > 0) seg += `.${cur.classList[0]}`;
+          else if (cur.parentElement) {
+            const sibs = [...cur.parentElement.children].filter((c) => c.tagName === cur.tagName);
+            if (sibs.length > 1) seg += `:nth-of-type(${sibs.indexOf(cur) + 1})`;
+          }
+          parts.unshift(seg);
+        }
+        return parts.join(' > ') || el.tagName.toLowerCase();
+      }
+
+      const offenders = [];
+      for (const anim of document.getAnimations()) {
+        if (anim.playState !== 'running') continue;
+        const timing = anim.effect && typeof anim.effect.getTiming === 'function' ? anim.effect.getTiming() : null;
+        if (!timing) continue;
+        const dur = typeof timing.duration === 'number' ? timing.duration : 0;
+        const inf = timing.iterations === Infinity;
+        if (dur > 200 || inf) {
+          const targetEl = anim.effect.target && anim.effect.target.nodeType === 1 ? anim.effect.target : null;
+          const reason = inf ? 'infinite iterations' : `duration ${Math.round(dur)}ms > 200ms`;
+          offenders.push({
+            selector: targetEl ? cssPath(targetEl) : 'document',
+            detail: `animation running under reduced motion (${reason}); add @media (prefers-reduced-motion: reduce)`,
+          });
+        }
+      }
+      return {
+        id: 'reduced-motion',
+        status: offenders.length > 0 ? 'fail' : 'pass',
+        offenders: offenders.slice(0, 5),
+      };
+    });
+  } finally {
+    await context.close();
+  }
+}
+
 async function runViewportChecks(page, vp, cliFonts) {
   return page.evaluate(
     async ({ vpName, vpWidth, isMobileVp, cliFonts: targetCliFonts }) => {
@@ -334,6 +463,44 @@ async function runViewportChecks(page, vp, cliFonts) {
         }
         checks.push({ id: 'inputs', status: inputOffenders.length > 0 ? 'fail' : 'pass', offenders: inputOffenders.slice(0, 5) });
       }
+
+      // 8. labels (both viewports)
+      const SKIP_LABEL_TYPES = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
+      const labelOffenders = [];
+      for (const el of document.querySelectorAll('input, select, textarea')) {
+        if (!isVisible(el)) continue;
+        const tag = el.tagName.toLowerCase();
+        const type = tag === 'input' ? (el.getAttribute('type') || 'text').trim().toLowerCase() : '';
+        if (tag === 'input' && SKIP_LABEL_TYPES.has(type)) continue;
+
+        const hasHtmlLabel = Boolean(el.labels && el.labels.length > 0);
+        const hasAriaLabel = Boolean((el.getAttribute('aria-label') || '').trim());
+        const labelledBy = (el.getAttribute('aria-labelledby') || '').trim();
+        const hasAriaLabelledBy = Boolean(
+          labelledBy &&
+            labelledBy.split(/\s+/).some((id) => {
+              const ref = document.getElementById(id);
+              return ref && ref.textContent.trim().length > 0;
+            }),
+        );
+        const hasTitle = Boolean((el.getAttribute('title') || '').trim());
+
+        if (!(hasHtmlLabel || hasAriaLabel || hasAriaLabelledBy || hasTitle)) {
+          const nameAttr = (el.getAttribute('name') || '').trim();
+          const phAttr = (el.getAttribute('placeholder') || '').trim();
+          const meta = [
+            tag === 'input' ? `type="${type}"` : '',
+            nameAttr ? `name="${nameAttr}"` : '',
+            phAttr ? `placeholder="${phAttr}"` : '',
+          ].filter(Boolean).join(' ');
+          labelOffenders.push({
+            selector: cssPath(el),
+            detail: `unlabelled <${tag}${meta ? ` ${meta}` : ''}>; associate a <label>, aria-label, aria-labelledby, or title`,
+          });
+        }
+      }
+      checks.push({ id: 'labels', status: labelOffenders.length > 0 ? 'fail' : 'pass', offenders: labelOffenders.slice(0, 5) });
+
       return { viewport: vpName, checks };
     },
     { vpName: vp.name, vpWidth: vp.width, isMobileVp: vp.isMobile, cliFonts },
@@ -345,9 +512,11 @@ function formatHumanSummary(report, files) {
   const row = (scope, check) => {
     const first = check.offenders[0]?.detail || check.detail || '';
     const extra = check.offenders[0]?.selector && check.offenders[0].selector !== 'source' ? ` (${check.offenders[0].selector})` : '';
-    lines.push(`${scope.padEnd(8)} ${check.id.padEnd(10)} ${check.status.toUpperCase().padEnd(5)} ${first}${extra}`.trimEnd());
+    lines.push(`${scope.padEnd(8)} ${check.id.padEnd(15)} ${check.status.toUpperCase().padEnd(5)} ${first}${extra}`.trimEnd());
   };
   row('static', report.static);
+  row('document', report.document);
+  row('390x844', report['reduced-motion']);
   for (const vpName of ['1280x800', '390x844']) {
     for (const chk of report.viewports[vpName].checks) row(vpName, chk);
   }
@@ -383,6 +552,7 @@ async function main() {
       { name: '390x844', width: 390, height: 844, dpr: 2, isMobile: true, png: files.png390 },
     ];
     let staticSource = target.localPath ? fs.readFileSync(target.localPath, 'utf8') : null;
+    let documentCheck = null;
     const viewports = {};
     for (const vp of cfgs) {
       const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.dpr, isMobile: vp.isMobile, hasTouch: vp.isMobile, reducedMotion: 'reduce' });
@@ -391,13 +561,28 @@ async function main() {
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(300);
       if (staticSource === null) staticSource = await page.content();
+      if (documentCheck === null) documentCheck = await runDocumentCheck(page);
       viewports[vp.name] = { checks: (await runViewportChecks(page, vp, opts.fonts)).checks };
       await page.screenshot({ path: vp.png, fullPage: true });
       await context.close();
     }
+    const reducedMotionCheck = await runReducedMotionCheck(browser, target.url);
     const staticCheck = runStaticChecks(staticSource || '');
-    const anyFail = staticCheck.status === 'fail' || Object.values(viewports).some((v) => v.checks.some((c) => c.status === 'fail'));
-    const report = { input: opts.target, query: target.queryStr || '', generatedBy: 'publish-ui-craft/verify-html.mjs', static: staticCheck, viewports, result: anyFail ? 'fail' : 'pass' };
+    const anyFail =
+      staticCheck.status === 'fail' ||
+      documentCheck.status === 'fail' ||
+      reducedMotionCheck.status === 'fail' ||
+      Object.values(viewports).some((v) => v.checks.some((c) => c.status === 'fail'));
+    const report = {
+      input: opts.target,
+      query: target.queryStr || '',
+      generatedBy: 'publish-ui-craft/verify-html.mjs',
+      static: staticCheck,
+      document: documentCheck,
+      'reduced-motion': reducedMotionCheck,
+      viewports,
+      result: anyFail ? 'fail' : 'pass',
+    };
     fs.writeFileSync(files.reportJson, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     console.log(opts.json ? JSON.stringify(report, null, 2) : formatHumanSummary(report, files));
     process.exit(anyFail ? 1 : 0);

@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Accessibility Failure Fixture</title>
+  <style>
+    :root {
+      --bg: #FFFFFF;
+      --surface: #F5F5F7;
+      --ink: #1D1D1F;
+      --hairline: #E0E0E0;
+      --accent: #0066CC;
+      --focus: #0071E3;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; overflow-x: clip; }
+    body {
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 17px;
+      line-height: 1.47;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { font-size: 32px; line-height: 1.15; font-weight: 600; margin: 0 0 12px; }
+    p { max-width: 65ch; margin: 0 0 16px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    input[type="text"] {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      font-family: inherit;
+      font-size: 16px;
+      color: var(--ink);
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+    }
+    .beacon {
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: var(--accent);
+      margin-bottom: 12px;
+      animation: floatLoop 1.2s ease-in-out infinite;
+    }
+    @keyframes floatLoop {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(4px); }
+    }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="beacon" aria-hidden="true"></div>
+    <h1>Route Search</h1>
+    <p>This fixture intentionally omits html lang, sets user-scalable=no, uses a placeholder-only input, and runs an infinite animation without a reduced-motion rule.</p>
+    <section class="card">
+      <input type="text" name="query" placeholder="Search stops">
+    </section>
+  </main>
+</body>
+</html>

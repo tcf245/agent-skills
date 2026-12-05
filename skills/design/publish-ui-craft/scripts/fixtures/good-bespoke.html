@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tokyo Autumn Photo Walk</title>
+  <style>
+    :root {
+      --bg: #F6F8FB;
+      --surface: #FFFFFF;
+      --surface-tint: #E9EEF6;
+      --hero-ink: #F8FAFC;
+      --hero-muted: #D5E1F2;
+      --hero-a: #10203A;
+      --hero-b: #2A3F6E;
+      --hero-c: #7E2438;
+      --ink: #131B29;
+      --muted: #465369;
+      --hairline: #CBD5E1;
+      --accent: #9E1F36;
+      --accent-hover: #7D172A;
+      --on-accent: #FFFFFF;
+      --focus: #1D4ED8;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --text-sub: 22px;
+      --text-body: 16px;
+      --text-sm: 14px;
+      --radius-card: 16px;
+      --radius-control: 10px;
+      --radius-pill: 9999px;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; overflow-x: clip; }
+    html { scroll-padding-block-start: 72px; }
+    body {
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: var(--text-body);
+      line-height: 1.5;
+    }
+    .poster-hero {
+      background: linear-gradient(135deg, var(--hero-a) 0%, var(--hero-b) 55%, var(--hero-c) 100%);
+      color: var(--hero-ink);
+      padding-bottom: 56px;
+    }
+    .topbar {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 20px 20px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .wordmark {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      min-width: 44px;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--hero-ink);
+      text-decoration: none;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .nav-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 8px;
+      color: var(--hero-ink);
+      font-size: var(--text-sm);
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .hero-inner {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 28px 20px 0;
+    }
+    .hero-title {
+      font-size: clamp(44px, 8vw, 96px);
+      line-height: 0.96;
+      letter-spacing: -0.04em;
+      font-weight: 800;
+      margin: 0 0 20px;
+      text-wrap: balance;
+      max-width: 14ch;
+    }
+    .hero-copy {
+      font-size: var(--text-body);
+      color: var(--hero-muted);
+      max-width: 48ch;
+      margin: 0 0 24px;
+      text-wrap: pretty;
+    }
+    .cta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 20px;
+      border-radius: var(--radius-pill);
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: var(--text-sm);
+      font-weight: 600;
+      text-decoration: none;
+      transition: transform 180ms var(--ease-out), background-color 180ms var(--ease-out);
+    }
+    .content {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 40px 20px 64px;
+    }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    h2 {
+      font-size: var(--text-sub);
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+      margin: 0;
+      text-wrap: balance;
+    }
+    .filter-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    label {
+      font-size: var(--text-sm);
+      font-weight: 600;
+      color: var(--ink);
+    }
+    select {
+      min-height: 44px;
+      padding: 8px 12px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: var(--text-body);
+    }
+    .stops {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+    .stop-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-card);
+      padding: 24px;
+      display: grid;
+      grid-template-columns: minmax(0, 180px) minmax(0, 1fr);
+      gap: 16px 24px;
+      animation: cardEnter 180ms var(--ease-out) both;
+      transition: transform 180ms var(--ease-out);
+    }
+    .stop-card[hidden] { display: none; }
+    .stop-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .stop-time {
+      font-size: var(--text-sub);
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .stop-dist {
+      font-size: var(--text-sm);
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .stop-body h3 {
+      font-size: var(--text-sub);
+      line-height: 1.25;
+      font-weight: 700;
+      margin: 0 0 8px;
+      text-wrap: balance;
+    }
+    .stop-body p {
+      font-size: var(--text-body);
+      max-width: 65ch;
+      margin: 0;
+      text-wrap: pretty;
+    }
+    .route-note {
+      margin-top: 32px;
+      padding: 24px;
+      border-radius: var(--radius-card);
+      background: var(--surface-tint);
+      font-variant-numeric: tabular-nums;
+    }
+    .route-note p {
+      font-size: var(--text-body);
+      max-width: 65ch;
+      margin: 8px 0 0;
+      text-wrap: pretty;
+    }
+    @keyframes cardEnter {
+      from { opacity: 0.92; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @media (max-width: 680px) {
+      .stop-card { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    }
+    @media (hover: hover) {
+      .cta:hover { background: var(--accent-hover); transform: translateY(-1px); }
+      .stop-card:hover { transform: translateY(-2px); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .cta, .stop-card { animation: none; transition: none; }
+      .cta:hover, .stop-card:hover { transform: none; }
+    }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <header class="poster-hero">
+    <nav class="topbar" aria-label="Primary">
+      <a class="wordmark" href="#top" id="top">Koyo Walk</a>
+      <div class="nav-links">
+        <a class="nav-link" href="#stops">Route</a>
+        <a class="nav-link" href="#notes">Field notes</a>
+      </div>
+    </nav>
+    <div class="hero-inner">
+      <h1 class="hero-title">Follow Tokyo autumn light from dawn to dusk</h1>
+      <p class="hero-copy">Five linked neighborhoods timed for golden ginkgo alleys, quiet temple roofs, and evening reflections.</p>
+      <a class="cta" href="#stops">Jump to stops</a>
+    </div>
+  </header>
+
+  <main class="content">
+    <section id="stops" aria-labelledby="stops-heading">
+      <div class="section-head">
+        <h2 id="stops-heading">Walk schedule</h2>
+        <div class="filter-group">
+          <label for="route-filter">Route length</label>
+          <select id="route-filter" name="route">
+            <option value="full">Full day (5 stops, 9.4 km)</option>
+            <option value="half">Half day (3 morning stops, 5.1 km)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="stops" id="stop-list">
+        <article class="stop-card" data-period="morning">
+          <div class="stop-meta">
+            <span class="stop-time">07:15</span>
+            <span class="stop-dist">0.0 km start</span>
+          </div>
+          <div class="stop-body">
+            <h3>Meiji Jingu Gaien Ginkgo Avenue</h3>
+            <p>Stand near the southern crosswalk before 08:00 to frame clean yellow corridors without tour buses blocking the asphalt.</p>
+          </div>
+        </article>
+
+        <article class="stop-card" data-period="morning">
+          <div class="stop-meta">
+            <span class="stop-time">09:10</span>
+            <span class="stop-dist">2.4 km walked</span>
+          </div>
+          <div class="stop-body">
+            <h3>Shinjuku Gyoen Momiji Hill</h3>
+            <p>Meter for the shadowed cedar bark behind the bright red maples so highlights keep crisp leaf texture.</p>
+          </div>
+        </article>
+
+        <article class="stop-card" data-period="morning">
+          <div class="stop-meta">
+            <span class="stop-time">11:20</span>
+            <span class="stop-dist">5.1 km walked</span>
+          </div>
+          <div class="stop-body">
+            <h3>Koishikawa Korakuen Pond</h3>
+            <p>Walk clockwise to the stone bridge so midday sun illuminates the maple canopy from behind your lens.</p>
+          </div>
+        </article>
+
+        <article class="stop-card" data-period="afternoon">
+          <div class="stop-meta">
+            <span class="stop-time">14:15</span>
+            <span class="stop-dist">7.3 km walked</span>
+          </div>
+          <div class="stop-body">
+            <h3>Yanaka Ginza Stairway</h3>
+            <p>Pause halfway up Yuyake Dandan steps for warm side light across tiled shopfronts and copper eaves.</p>
+          </div>
+        </article>
+
+        <article class="stop-card" data-period="afternoon">
+          <div class="stop-meta">
+            <span class="stop-time">16:30</span>
+            <span class="stop-dist">9.4 km walked</span>
+          </div>
+          <div class="stop-body">
+            <h3>Rikugien Garden Reflection</h3>
+            <p>Set a sturdy railing rest by Togetsukyo Bridge as twilight deepens cobalt water against lit crimson branches.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="route-note" id="notes">
+      <h2>Pack light for 9.4 km</h2>
+      <p id="summary-line">Showing all 5 stops across 9.4 km. Carry one 35mm or 50mm prime lens and a transit card for the short hop from Korakuen to Yanaka.</p>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var select = document.getElementById('route-filter');
+      var cards = Array.prototype.slice.call(document.querySelectorAll('.stop-card'));
+      var summary = document.getElementById('summary-line');
+      select.addEventListener('change', function () {
+        var half = select.value === 'half';
+        cards.forEach(function (card) {
+          card.hidden = half && card.dataset.period === 'afternoon';
+        });
+        summary.textContent = half
+          ? 'Showing 3 morning stops across 5.1 km. Finish near Korakuen Station before midday.'
+          : 'Showing all 5 stops across 9.4 km. Carry one 35mm or 50mm prime lens and a transit card for the short hop from Korakuen to Yanaka.';
+      });
+    })();
+  </script>
+</body>
+</html>
