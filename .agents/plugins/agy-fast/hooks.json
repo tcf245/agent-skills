@@ -1,0 +1,25 @@
+{
+  "agy-fast-snapshot": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/usr/bin/env AGY_FAST_AUTO_UPDATE=off /opt/homebrew/bin/node /Users/eric/workspace/.agy-tools/agy-fast-e707467/dist/session-start.mjs",
+        "timeout": 5
+      }
+    ]
+  },
+  "agy-fast-hard-rules": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp_agy-fast_fast_run_checks|mcp_agy-fast_fast_apply_edits",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /Users/eric/workspace/agent-crew/scripts/hard_rules.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
