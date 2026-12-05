@@ -1,6 +1,6 @@
 ---
 name: publish-ui-craft
-description: Use on-demand only when generating, restyling, or reviewing a standalone single-file HTML page (publish_page pages, reports, study cards, tool views, or mocks) using Apple or Google design grammars and Playwright verification.
+description: Use on-demand only when generating, restyling, or reviewing a standalone single-file HTML page (publish_page pages, reports, study cards, tool views, or mocks) using Apple, Google, or Bespoke design grammars and Playwright verification.
 type: workflow
 triggers:
   - "publish_page"
@@ -19,7 +19,7 @@ Use this skill on-demand alongside `frontend-design` when generating, restyling,
 
 - `frontend-design` owns creative concept, subject matter, hero choice, and copy tone.
 - `publish-ui-craft` owns grammar choice, `:root` tokens, the Floor, and browser verification.
-- When Eric asks for a bespoke brand look, `frontend-design` leads and only the Floor and verification apply—zero conflict.
+- For bespoke brand or creative pages, **Bespoke Expressive** is the grammar; `frontend-design` still owns creative concept, subject direction, and copy while `publish-ui-craft` enforces tokens, the Floor, and verification.
 
 ## 0. Hard Constraints
 
@@ -32,6 +32,7 @@ Use this skill on-demand alongside `frontend-design` when generating, restyling,
 Which grammar:
 - Reading, decision report, comparison, or architectural write-up -> **Apple Quiet Gallery**.
 - Interactive tool, study deck, checklist, schedule, or filterable table -> **Google M3 Tonal**.
+- Brand, showcase, or creative page, blog feature page, event or travel guide, portfolio, creative demo, or when Eric asks for a richer or colourful look -> **Bespoke Expressive**.
 
 ### Apple Quiet Gallery
 - **Palette:** `#FFFFFF` <-> `#F5F5F7` (footer `#F5F5F7`), dark bands `#272729` / `#2A2A2C` (`#000000` top bar/media only); ink `#1D1D1F`, muted `#6E6E73`, hairline `#E0E0E0`; single accent `#0066CC` (focus `#0071E3`, dark link `#2997FF`); zero decorative gradients.
@@ -44,6 +45,14 @@ Which grammar:
 - **Typography:** `"Google Sans Flex", "Noto Sans JP", "Noto Sans SC", system-ui, sans-serif` + `"JetBrains Mono"`; M3 roles Display `36–57px`, Headline `24–32px`, Title `14–22px` (`500`), Body `16px/1.5`, Label `12–14px` (`500`).
 - **Surfaces & Shape Scale:** `0 / 4 / 8 / 12 / 16 / 20 / 28 / 32 / 48px / 9999px`; concentric rule `outerRadius = innerRadius + padding + borderWidth`.
 - **Motion:** spatial (position, scale, corner, tab indicator) uses `cubic-bezier(0.2, 0, 0, 1)` (`250–400ms` enter, `150–200ms` exit); effect (color, opacity) uses `150ms ease-out` with zero overshoot.
+
+### Bespoke Expressive
+- **Palette:** derive a tailored multi-hue spectrum from the subject (hue-shifted gradients instead of grey linear blends); declare in `:root` and meet Floor contrast; ban default warm-beige+terracotta and dark-grey+neon-purple looks.
+- **Opening Screen:** match format; tools, docs, and dashboards open straight into live content, while brand/showcase pages may earn a bold hero (centred big stage, full-bleed fluid canvas, layered z-index overlap, or poster composition), never a 50/50 split hero.
+- **Typography:** `<=2` font families and `<=3` body text sizes (hero `<h1>` and brand wordmark exempt); use `tabular-nums` instead of a 3rd mono family; nothing `<13px` above the fold; prose `<=65ch`.
+- **Surfaces & Copy:** lead headings with benefits, keep headlines whole (no `<br><em>` splits), avoid decorative non-interactive chips/badges, and limit content sections to at most one primary CTA button.
+- **Motion:** content-driven `140–240ms cubic-bezier(0.22, 1, 0.36, 1)` on `transform` and `opacity` only, disabled under `@media (prefers-reduced-motion: reduce)`.
+- **Isolation & Reference:** never borrow Apple or Google token values, font stacks, or motion curves, and Apple/Google pages never take Bespoke palette or hero rules; the Floor (section 2) and verification apply to all three grammars. Full guide: [references/bespoke.md](references/bespoke.md).
 
 ## 2. The Non-Negotiable Floor
 
@@ -76,7 +85,7 @@ node ~/.agents/skills/publish-ui-craft/scripts/verify-html.mjs <file.html|http(s
 
 ## 5. Anti-Patterns
 
-- Never mix Apple Quiet Gallery and Google M3 Tonal tokens or motion curves on one page.
+- Never mix grammars on one page: Bespoke Expressive never borrows Apple or Google token values, font stacks, or motion curves, and Apple or Google pages never take Bespoke palette or hero rules.
 - Never wire `verify-html.mjs` into a global Stop hook or run it when no HTML file was touched.
 - Never ignore silent font fallback (`FB-058`) or let mobile peer buttons misalign or wrap short labels (`FB-101`).
 - Never use `100vw`, `100vh`, `transition: all`, or fake dashboard metrics.

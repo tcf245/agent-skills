@@ -140,6 +140,8 @@ When reporting sampling findings, tag every claim:
 ## B. Verification Checklist (1280x800 and 390x844)
 
 - **Static CSS/HTML safety (`100vw`, `100vh`, `transition: all`, reduced-motion check)** — Automated (`verify-html.mjs`: `static`).
+- **Document metadata (`lang`, `<title>`, valid zoomable `viewport`)** — Automated (`verify-html.mjs`: `document`).
+- **Reduced motion (`document.getAnimations()` honours `prefers-reduced-motion: reduce`)** — Automated (`verify-html.mjs`: `reduced-motion`).
 - **Zero horizontal overflow at 1280x800 and 390x844 (`scrollWidth <= innerWidth`)** — Automated (`verify-html.mjs`: `overflow`).
 - **Webfonts declared and loaded (no silent fallback, FB-058)** — Automated (`verify-html.mjs`: `fonts`).
 - **Text contrast >= 4.5:1 (>= 3:1 large text)** — Automated (`verify-html.mjs`: `contrast`).
@@ -147,8 +149,9 @@ When reporting sampling findings, tag every claim:
 - **Interactive touch targets >= 44x44px (inline prose links exempt)** — Automated (`verify-html.mjs`: `touch`, fail at 390, warn at 1280).
 - **Peer buttons aligned in rows; short labels <= 24 chars do not wrap (FB-101)** — Automated (`verify-html.mjs`: `alignment`).
 - **Mobile `<input>`, `<select>`, `<textarea>` font-size >= 16px (prevents iOS zoom)** — Automated (`verify-html.mjs`: `inputs`, 390 only).
+- **Visible form controls have accessible labels (`<label>`, `aria-label`, `aria-labelledby`, or `title`)** — Automated (`verify-html.mjs`: `labels`).
 - **Keyboard `:focus-visible` ring visible with >= 3:1 contrast on Tab** — Manual (inspect `focusSample` from sampling snippet).
-- **Grammar purity (Apple Quiet Gallery OR Google M3 Tonal, never mixed)** — Manual.
+- **Grammar purity (Apple Quiet Gallery, Google M3 Tonal, OR Bespoke Expressive, never mixed)** — Manual.
 - **Copy tone, banned slop (no eyebrow labels, middle-dot meta, card-in-card), and IME `isComposing` guard** — Manual.
 - **Cold critique pass (`Delete > Use the platform > Reuse > Correct > Add`)** — Manual.
 
@@ -159,14 +162,16 @@ cd skills/design/publish-ui-craft/scripts
 node verify-html.mjs <file.html|http(s)-url> [--out <dir>] [--query k=v]... [--fonts "Family A,Family B"] [--json]
 ```
 
-- **Outputs:** writes `<base>[-<query>]-1280.png`, `<base>[-<query>]-390.png`, and `<base>[-<query>].json` into `./verify-out/<base>` (or `--out <dir>`). Report JSON contains `{ input, query, generatedBy, static, viewports, result }` with deterministic ordering and no timestamps.
+- **Outputs:** writes `<base>[-<query>]-1280.png`, `<base>[-<query>]-390.png`, and `<base>[-<query>].json` into `./verify-out/<base>` (or `--out <dir>`). Report JSON contains `{ input, query, generatedBy, static, document, "reduced-motion", viewports, result }` with deterministic ordering and no timestamps.
 - **Exit codes:** `0` pass (warnings allowed), `1` any check failed, `2` bad CLI arguments, missing input file, or browser launch failure.
 - **macOS sandbox note:** Chromium cannot launch inside the Claude Code / `agy` sandbox; run `npm install`, `npx playwright install chromium-headless-shell`, and `node verify-html.mjs` outside the sandbox.
-- **False-positive exclusions:** closed `<details>` content outside `<summary>` is treated as hidden; checkboxes/radios measure their associated `<label>` bounding box for `touch`; `inputs` checks only text-entry controls (`textarea`, `select`, and `input` types `text`, `search`, `email`, `url`, `tel`, `password`, `number`, `date`, `datetime-local`, `month`, `time`, `week`, or missing type).
+- **False-positive exclusions:** closed `<details>` content outside `<summary>` is treated as hidden; checkboxes/radios measure their associated `<label>` bounding box for `touch`; `inputs` checks only text-entry controls (`textarea`, `select`, and `input` types `text`, `search`, `email`, `url`, `tel`, `password`, `number`, `date`, `datetime-local`, `month`, `time`, `week`, or missing type); `labels` skips `input` types `hidden`, `submit`, `button`, `reset`, and `image`.
 
 | Check ID | Scope | Pass / Fail / Warn Rule |
 |----------|-------|-------------------------|
 | `static` | Source HTML | Fail on `100vw`, `100vh` (not `100dvh`/`svh`/`lvh`), or `transition: all`; warn if `transition`/`animation` lacks `prefers-reduced-motion`. |
+| `document` | Page (once) | Fail if `<html lang>` is missing/empty, `<title>` is missing/empty, `<meta name="viewport">` is missing/empty, lacks `width=device-width`, sets `user-scalable=no`/`0`, or sets `maximum-scale < 2`. |
+| `reduced-motion` | `390x844` (emulated `reduce`) | Re-loads page with `reducedMotion: 'reduce'`, waits ~300ms, and fails if any running `document.getAnimations()` entry has `duration > 200ms` or `iterations === Infinity`. |
 | `overflow` | Both viewports | Fail if `documentElement.scrollWidth` or `body.scrollWidth > innerWidth`, listing deepest elements past `innerWidth + 1`. |
 | `fonts` | Both viewports | Check `--fonts` or first non-system family of `body`/`h1`/`h2`/`button`; pass if pure system stack or `loaded` in `document.fonts`; fail if missing or unloaded (FB-058). |
 | `contrast` | Both viewports | Alpha-composite text and ancestor backgrounds over white (skipping `background-image` ancestors); fail if `< 4.5:1` (`< 3.0:1` for `>= 24px` or `>= 18.66px` bold). |
@@ -174,3 +179,4 @@ node verify-html.mjs <file.html|http(s)-url> [--out <dir>] [--query k=v]... [--f
 | `touch` | Both viewports | Interactive elements `< 44x44px` (except inline `<a>` in prose); fail at `390x844`, warn at `1280x800`. |
 | `alignment` | Both viewports | Peer buttons in a row with top or height delta `> 2px`, or label `<= 24` chars wrapping `> 1` line box -> fail (FB-101). |
 | `inputs` | `390x844` only | `input, select, textarea` with computed `font-size < 16px` -> fail. |
+| `labels` | Both viewports | Visible `input` (excluding `hidden`, `submit`, `button`, `reset`, `image`), `select`, or `textarea` without `<label>`, `aria-label`, non-empty `aria-labelledby`, or `title` -> fail. |
