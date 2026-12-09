@@ -34,6 +34,8 @@ Eric's blog reads from a Notion database. You research the subject from primary 
    - Do not turn the chat history into the post (流水账). A decision log lists every choice at the same length; a post explains the few that shaped the result. Example from the hello post: the front-end section should spend most of its words on the starting point and the effect wanted, less on the logo, a sentence on fonts, and nothing on keeping Notion's coral inline-code colour.
    - Put this ranking in the writer's brief as an explicit order for each section.
 11. **Run the de-AI-tone pass** (`lieflat-less-ai-tone` skill) on every draft, following its own workflow: detect, give the report, wait for Eric's reply, then rewrite and re-test.
+14. **Lock the brief before drafting (2026-12-09, FB-132).** Polish is cheap; what a model cannot write is Eric's experience, numbers, failures and stance. Before the first draft the brief must hold: one named reader with what they know and what they are missing; one refutable claim, not a subject; at least one measured number, one thing that went wrong, and one stance, each from a source or Eric's own words (ask him, by voice or loose chat if he likes, and keep his answers verbatim). After drafting, cut every paragraph that could be pasted unchanged into someone else's post. Checklist, template and counterexamples: `references/brief-and-anti-smoothing.md`.
+15. **Adversarial edit and anti-smoothing (2026-12-09, FB-132).** Read the draft as a hostile editor before the de-AI-tone report, and check again after its rewrite: side-by-side short sentences that are really cause and effect get a real connective (因为/虽然/所以), never a forced one; a rewritten section must change its argument's order, not just gain subheadings over the same flat list; every locked number, failure, scene and stance survives. A rough sentence with a concrete scene beats a smooth one without it: when a de-AI-tone suggestion would strip one, keep the original and say so in the report. Same reference file.
 
 ## Who uses this skill (2026-11-24)
 
@@ -41,7 +43,7 @@ Blog writing belongs to the **博客编辑 persona in agent-crew's `#blog` chann
 
 - Drafts live in the wiki at `wiki/records/blog/<slug>/zh.md` and `en.md` (frontmatter `title`, `slug`, `lang`, `date`, `tags`). The `blog_draft` board tool writes a file to Notion as an unpublished draft, replacing the page's content. It never publishes, refuses published posts, and refuses pages edited in Notion since its last save unless Eric says which version wins.
 - It cannot run scripts: diagrams, masking and framing screenshots, `check:content`, and reading code repos go to admin through `admin_request`.
-- The de-AI-tone pass is done by reading the rules, without the detector script.
+- The de-AI-tone pass is done by reading the rules, without the detector script. The brief locks and the adversarial edit (hard rules 14, 15) apply in full; ask Eric the lock questions in the thread and end the turn.
 - Eric's feedback goes into `wiki/records/Blog Writing Feedback.md`. Feedback that recurs is brought to admin to fold into this skill: the persona cannot write the skill (the skills mount is read-only), so admin maintains it.
 
 Terminal sessions (admin, `#projects`) follow the full workflow below when Eric asks there.
@@ -49,7 +51,7 @@ Terminal sessions (admin, `#projects`) follow the full workflow below when Eric 
 ## Workflow
 
 1. **Gather sources.** For a project, read its README/CLAUDE.md, architecture and status docs, design specs, feedback log, and `git log`. Note what is shipped, paused, and planned. For Eric's background, use the LLM Wiki (personal-context-sync).
-2. **Ask only if the angle is unclear.** Default structure for a project post:
+2. **Lock the brief (hard rule 14).** Fill the four locks from the sources first; ask Eric only for what is still empty, in one message of at most five short questions, and stop until he answers. Then pick the structure that serves the claim. Default structure for a project post:
    - 开头：what it is, timeline (dates, commit count).
    - 想解决的问题 + design goals.
    - 整体架构 (diagram) + 关键选择, each with its reason.
@@ -59,12 +61,12 @@ Terminal sessions (admin, `#projects`) follow the full workflow below when Eric 
    - How it evolved (feedback, incidents).
    - 还没有做的 (planned or paused features and why they matter).
    - 当前状态 (honest: what is verified, what is not, known risks).
-3. **Draft locally** as Markdown in the scratchpad, using `![alt](file.png)` placeholders for images.
+3. **Draft locally** as Markdown in the scratchpad, using `![alt](file.png)` placeholders for images. Then run the copy-paste test on every paragraph and the adversarial edit (hard rules 14, 15).
 4. **Diagrams.** Hand-write SVG in the house style (`assets/diagram-template.svg`: cream `#f8f6f3` background, white boxes, coral `#d97757` for model steps, green `#eef3ec` for deterministic code, dashed groups). Render with `rsvg-convert -z 2 in.svg -o out.png`, then **open every PNG and check** for overflowing text, labels crossing lines, and leftover CJK (`grep -P '[\x{4e00}-\x{9fff}]'` on the SVG must be empty). Fix and re-render before uploading. Keep the SVG sources next to the draft.
 5. **Upload images** to Notion: call `notion-create-file-upload` per file, then `NOTION_UPLOAD_TOKEN=<bearer> scripts/notion-upload.sh <upload_url> <file>` (needs `api.notion.com` in the sandbox allowlist). Replace each placeholder with `<image source="file-upload://<id>">caption</image>`.
 6. **Write to Notion** (see `references/notion-blog.md` for the data source, fields, and Markdown rules). New post: `notion-create-pages` with the data source as parent. Revision: `notion-update-page` `replace_content`, and `update_properties` for the title.
 7. **Use Gemini as a second writer or reviewer** (Eric, 2026-11-21: Gemini is good at text; use it). **Who writes long-term is not decided yet.** The agent-crew post came out about even between Claude (after 2–3 feedback rounds) and Gemini (first draft, but with that feedback in its brief), so Eric is running more trials. Next post is an agy-led trial: agy writes the first draft and takes Eric's feedback rounds; you build the brief, the diagrams, the screenshots, verify facts, and handle Notion. After each trial, add a case file under `references/` with the number of feedback rounds and the kinds of mistakes each writer made. Through the `agy-delegation` skill, hand agy a no-repo task with the sources, a brief that carries Eric's requests and feedback in his words, this skill and the de-AI-tone rules, plus a `check.py` acceptance script (placeholders present, banned words absent, length). For a comparison, do not give agy your own draft. agy cannot reach Notion; you upload its Markdown as a separate draft page (`<slug>-gemini`). For a review instead, give it your draft and ask for a list of concrete edits.
-8. **De-AI-tone pass** (hard rule 11). Deliver its report and stop until Eric replies. After the rewrite, update the Notion page and keep the re-test report.
+8. **De-AI-tone pass** (hard rule 11). Deliver its report and stop until Eric replies. After the rewrite, run the anti-smoothing check (hard rule 15) against the brief's verbatim material and the pre-rewrite draft, restore anything lost, then update the Notion page and keep the re-test report with a "kept: anti-smoothing" list.
 9. **Translate after 定稿, through agy** (hard rule 13; FB-056: text processing goes to agy). Only once Eric calls the Chinese final: fetch the final Chinese page, save its Notion Markdown to a file, and hand agy a no-repo task (`agy-delegation`): natural, colloquial English, not word for word, same section order, keep every `<image source=...>` line and translate only its caption, describe Chinese-only names in English, output one Markdown file; `verify` checks that the image lines match the source and that no CJK is left (`grep -P '[\x{4e00}-\x{9fff}]'` empty). Skim the result for meaning, then create the `en` page with the same Slug.
 10. **Report back** with both Notion links, what changed, what was masked, and anything Eric should decide before publishing (e.g. sensitive statements such as terms-of-service grey areas).
 
@@ -79,3 +81,6 @@ Terminal sessions (admin, `#projects`) follow the full workflow below when Eric 
 - Dangling diagram nodes with no path back to the user.
 - Hard-coding current model names, vendors, or thresholds that will change next month.
 - Answering from memory about the project instead of reading its docs.
+- Drafting from a subject with no claim, or with no number, failure or stance from Eric, and hoping polish will make it interesting.
+- Accepting every de-AI-tone edit: smoothing a rough, concrete sentence into a correct, empty one.
+- Using an AI detector score (e.g. Pangram on the English version) as a target to rewrite toward.
