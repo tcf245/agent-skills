@@ -1,6 +1,6 @@
 # Case: brief locks and anti-smoothing, first trial (2026-12-09)
 
-agy (Orchestrator Neon, 156 s) applied Gates 1 and 2 (`brief-and-anti-smoothing.md`) to the published 2026-11-21 agent-crew post (`build-agent-crew-on-discord`), which went through the old workflow (tone rules plus de-AI-tone pass). Full Chinese report: agy run `20261209-203647-b39e`, `comparison.md`.
+agy (Orchestrator Neon, 156 s) applied Gates 1 and 2 (`brief-and-anti-smoothing.md`) to the published 2026-11-21 agent-crew post (`build-agent-crew-on-discord`), which went through the old workflow (tone rules plus de-AI-tone pass). agy run `20261209-203647-b39e` (its run folder was cleaned up; this file is the record).
 
 ## What the gates caught that the old workflow did not
 
