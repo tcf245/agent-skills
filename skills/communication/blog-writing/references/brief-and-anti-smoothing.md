@@ -10,13 +10,13 @@ Two gates added on 2026-12-09 (agent-crew FB-132). They come from Addy Osmani's 
 Write the four locks at the top of the brief. If any lock is empty, ask Eric for it in one message and stop; do not draft around the gap.
 
 1. **One reader.** Name a single reader and write two lines: what they already know, and what they do not know yet (the gap this post fills). "Everyone interested in AI" is not a reader.
-2. **One refutable claim.** One sentence that a reasonable person could disagree with. A subject ("how I built X") is not a claim. Test: can you write the opposite sentence and have it sound sane? If not, it is not a claim yet.
+2. **One refutable claim.** One sentence that a reasonable person could disagree with. A subject ("how I built X") is not a claim. Test: can you write the opposite sentence and have it sound sane? If not, it is not a claim yet. A system overview that spans many parts may take a higher-level claim (e.g. "the model proposes, code decides"); if no single claim covers the material, suggest splitting the post instead of forcing one.
 3. **Material only Eric has.** At least one of each, locked in the brief with its source:
    - a measured number (a count, a duration, a before/after, a cost), from a log, a commit, a dashboard, or Eric's own words;
    - one thing that went wrong (an incident, a wrong guess, a thing he undid) and what it cost;
    - a stance: what Eric thinks, including what he would not recommend.
    Ask for these as short questions (no more than five). Invite Eric to answer by voice or in loose chat: a rough spoken answer is better raw material than a tidy written one. Keep his answers verbatim in the brief; they are what the anti-smoothing check compares against later.
-4. **Copy-paste test, per paragraph.** After drafting, read each paragraph and ask: could this paragraph be pasted unchanged into someone else's post on the same topic? If yes, cut it, or rewrite it around one of the locked numbers, failures, or stances. Signpost paragraphs ("这篇记录三件事…") and generic benefit lists fail most often.
+4. **Copy-paste test, per paragraph.** After drafting, read each paragraph and ask: could this paragraph be pasted unchanged into someone else's post on the same topic? If yes, cut it, or rewrite it around one of the locked numbers, failures, or stances. Signpost paragraphs ("这篇记录三件事…") and generic benefit lists fail most often. A short transition that states why the next part follows from the last one is not a signpost; keep it.
 
 ### Brief template (top of the brief)
 
@@ -94,6 +94,14 @@ Re-headed, not restructured:
 Bad:  ### 优点一 … ### 优点二 … ### 优点三 …   (same three paragraphs, same weight, new headings)
 Good: one section that leads with the reason that decided it, gives the rest a sentence each.
 ```
+
+## Rule 7 vs these gates
+
+Hard rule 7 (reasonable abstraction) and the locks do not conflict: abstract what will change and does not explain anything (model names, thresholds, file names); keep the measured numbers and the incident scenes that explain a decision.
+
+## Trial
+
+First run on 2026-12-09 against the 2026-11-21 agent-crew post: `case-2026-12-09-gates-trial.md`.
 
 ## English versions: Pangram (optional)
 
