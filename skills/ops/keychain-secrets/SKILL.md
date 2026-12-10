@@ -63,6 +63,8 @@ The registry's `Get` column must give the owner plain text with no agent involve
 
 Tool: `keychain-secret` on PATH (`~/.local/bin/keychain-secret` → `agent-skills/tools/keychain-secret`).
 
+**Handing the owner a store command:** whenever you ask the owner to run `add` or `rotate`, give the matching `keychain-secret get '<service>' '<account>'` right after it, in its own code block, so they can confirm the value landed (Eric 2026-12-10).
+
 | Action | Command | Same-session update in `[[Keychain Secrets Registry]]` |
 |---|---|---|
 | **Get** | `export X="$(keychain-secret get '<service>' ['<account>'])"` | None (look up the row first to find `<service>` and `<account>`). |
