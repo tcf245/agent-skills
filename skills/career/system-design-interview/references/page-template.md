@@ -52,8 +52,8 @@ status: refined
 ### 4.1 <disambiguation table>
 ### 4.2 数据模型
 ### 4.3 API
-### 4.4 状态机                  <mermaid stateDiagram-v2>
-### 4.5 <core decoupling>       <mermaid sequenceDiagram>
+### 4.4 状态机                  <sd_diagram figure or transition table; no Mermaid>
+### 4.5 <core decoupling>       <sd_diagram figure or numbered steps; no Mermaid>
 ### 4.6 故障场景逐个过           <scenario table>
 
 ## 5. 经得住问：追问清单          <Q1..Q14, bold question + short answer>

@@ -1,6 +1,6 @@
 # Diagrams
 
-Two polished diagrams per design, built with `scripts/sd_diagram.py`, plus inline Mermaid for state machines and sequences. The style is the warm cream palette Eric uses for human-facing diagrams.
+Two polished diagrams per design, built with `scripts/sd_diagram.py`; every other figure uses the same helper. No Mermaid (Eric 2026-12-13: it renders ugly and does not match the other pages). The style is the warm cream palette Eric uses for human-facing diagrams.
 
 ## Procedure
 
@@ -57,14 +57,12 @@ Canvas about 1280 × 1040. A top-to-bottom flow in the left column (boxes 360 wi
 
 Loops go out to the right column and return to the box they re-enter.
 
-## Mermaid
+## State machines and sequences
 
-Use fenced `mermaid` blocks in the page for:
+Do not write fenced `mermaid` blocks. For an entity lifecycle or a recovery path:
 
-- `stateDiagram-v2` for entity lifecycles;
-- `sequenceDiagram` for the reconnect or recovery path.
-
-Mermaid cannot be render-checked from the command line here. Keep the syntax plain, and say in the final report that these were not visually verified.
+- draw it with `sd_diagram.py` (states as boxes, transitions as labelled arrows, the failure branch in `red`), render it, and look at the PNG like the other two; or
+- when it is small, write it as a transition table (`from | event | to | guard`) or a numbered step list.
 
 ## Mistakes to look for
 
