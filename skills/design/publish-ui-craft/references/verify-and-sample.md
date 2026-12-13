@@ -152,7 +152,7 @@ When reporting sampling findings, tag every claim:
 - **Visible form controls have accessible labels (`<label>`, `aria-label`, `aria-labelledby`, or `title`)** — Automated (`verify-html.mjs`: `labels`).
 - **Keyboard `:focus-visible` ring visible with >= 3:1 contrast on Tab** — Manual (inspect `focusSample` from sampling snippet).
 - **Grammar purity (Apple Quiet Gallery, Google M3 Tonal, OR Bespoke Expressive, never mixed)** — Manual.
-- **Copy tone, banned slop (no eyebrow labels, middle-dot meta, card-in-card), and IME `isComposing` guard** — Manual.
+- **Copy tone, banned slop (no eyebrow labels, middle-dot meta, card-in-card; side stripes are refused by `publish-page.sh`), and IME `isComposing` guard** — Manual.
 - **Cold critique pass (`Delete > Use the platform > Reuse > Correct > Add`)** — Manual.
 
 ## C. Running `verify-html.mjs` & Reading Reports
