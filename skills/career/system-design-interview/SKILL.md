@@ -60,13 +60,13 @@ Follow [references/design-playbook.md](references/design-playbook.md). It define
 
 ### 5. Draw
 
-Two polished diagrams, plus inline Mermaid where it helps:
+Two polished diagrams, plus more `sd_diagram.py` figures where a lifecycle or a recovery path needs one. Do not use Mermaid: Eric finds how it renders ugly and wants every diagram in the same style as the other system design pages (Eric 2026-12-13).
 
 | Diagram | Content |
 |---|---|
 | Architecture | Layered components with the single-request path numbered ①–⑧ and a step legend |
 | Core mechanism | A flowchart of the hardest problem's mechanism, with a side panel stating the invariant and the bounds |
-| Mermaid (inline) | State machines and sequence diagrams for lifecycles and recovery |
+| Extra (optional) | State machines and recovery sequences, drawn with the same helper, or written as a transition table |
 
 Use [scripts/sd_diagram.py](scripts/sd_diagram.py). See [references/diagrams.md](references/diagrams.md) for the API, layout rules, and the mistakes to check for. Render to PNG and **look at the image** before saving; fix any arrow that crosses a box or a badge.
 
