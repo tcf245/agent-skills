@@ -42,7 +42,8 @@ gone wrong gets a rule.
   use another tool just to get past the check.
 - The hard rules today (source of truth: `RULES` in `~/workspace/agent-crew/scripts/hard_rules.py`): never open
   `crew.sqlite` on the Mac (use `kubectl -n crew exec deploy/crew -- python -c ...`); no `git rebase` or `git stash` in
-  agent-crew; no force push or branch deletion; do not run the wiki's `snapshot.sh` by hand; git remotes from a sandbox
+  agent-crew; no force push to a shared branch, no manual remote-branch deletion, no force-deleting a local branch with
+  unpushed work; do not run the wiki's `snapshot.sh` by hand; git remotes from a sandbox
   that cannot read `~/.ssh` run as a lone command outside it.
 - The hook runs in Claude Code (`~/.claude/settings.json`, agent-crew's admin) and in agy
   (`~/.gemini/config/hooks.json`). `python3 ~/workspace/agent-crew/scripts/hard_rules.py report` shows what it blocked.
@@ -61,7 +62,9 @@ gone wrong gets a rule.
 - Run `git push`, `git pull` and `git fetch` yourself; do not ask Eric to run them. Git uses its own key; you never
   read key files.
 - Keep `add` and `commit` where they are; take only the remote command, alone, outside a sandbox that hides `~/.ssh`.
-- No force push, branch deletion or data deletion without Eric's explicit consent in this conversation.
+- Without Eric's explicit consent in this conversation: no force push to a shared branch, no remote-branch deletion,
+  no deleting data or unpushed work. Allowed without asking: `git push --force-with-lease origin <branch>` on your own
+  feature branch after a rebase, and deleting a local branch once its PR is merged (GitHub deletes the remote one).
 - In a repo other sessions share, check what is staged, commit only your own paths, and never stash their work.
 - Merge PRs with `gh pr merge <n> --squash`, so each commit on the main branch is one feature (Eric 2026-12-19,
   agent-crew FB-146). agent-crew, agent-skills and dabia allow only squash merges on GitHub. A PR stacked on another:
