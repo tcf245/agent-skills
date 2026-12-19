@@ -64,6 +64,9 @@ gone wrong gets a rule.
 - Keep `add` and `commit` where they are; take only the remote command, alone, outside a sandbox that hides `~/.ssh`.
 - No force push, branch deletion or data deletion without Eric's explicit consent in this conversation.
 - In a repo other sessions share, check what is staged, commit only your own paths, and never stash their work.
+- Merge PRs with `gh pr merge <n> --squash`, so each commit on the main branch is one feature (Eric 2026-12-19,
+  agent-crew FB-146). agent-crew, agent-skills and dabia allow only squash merges on GitHub. A PR stacked on another:
+  after the parent is merged, `git merge origin/<main>` into it before pushing.
 
 ## 5. Done means shown
 
