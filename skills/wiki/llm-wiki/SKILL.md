@@ -121,6 +121,14 @@ question.
 
 ## INGEST — Step by Step
 
+### Write less (FB-147)
+
+- Write only what will be reused. Principle pages (`wiki/concepts/`, `wiki/topics/`) hold the why, main line, and trade-offs, not step-by-step details re-derivable from the source.
+- Principle pages are maintained and hold no volatile values; `wiki/records/` are dated snapshots written once and never maintained ("as of that date").
+- Volatile facts (config values, model names, schedules, prices, versions, opening hours): write where to look (file path, command, URL) instead of copying the value; if essential, tag it `(as of YYYY-MM-DD)`.
+- Principle pages soft cap: 150 lines — cut or split when over.
+- When unsure whether something is worth writing, don't.
+
 1. **Check pending**: `bash bin/ingest-pending.sh` — see which raw files need processing
 2. Read `raw/<source-file>` — never modify it
 3. Identify entities (specific things) and concepts (patterns / theories)
@@ -164,9 +172,10 @@ question.
    instead of opening every refined page; confirm by reading before demoting.
 8. **Double-extension bug** — any file with a `.md.md` suffix?
 9. **Contradictions** — same claim stated differently in two pages → flag for human review
-10. **Raw-source integrity** — no files under `raw/` have been modified (LLM is forbidden from touching them)
-11. **Uncited raw** — every file in `raw/` (except `raw/assets/`) is cited by at least one wiki page (`source:`, `[[wikilink]]`, or a `raw/<file>` path). `lint.sh` lists the gaps under "Source gaps"; report only.
-12. **Missing `source:`** — every `wiki/records/reading/` page, and every concept/entity page stating a figure (%, ×/倍, ms, GB, 万, million…), has `source:`. `lint.sh` lists them; report only, never fill in or rewrite pages automatically.
+10. **Fact audit** — run `python3 bin/lint.py stale`; for each listed page check changeable claims against the source (repo, config file, official page, or owner persona's records): still true → bump `verified`; keeps changing → replace with where to look; unverifiable by anyone → set `status: archived` and move its `index.md` entry to `Archived`. Report what was done.
+11. **Raw-source integrity** — no files under `raw/` have been modified (LLM is forbidden from touching them)
+12. **Uncited raw** — every file in `raw/` (except `raw/assets/`) is cited by at least one wiki page (`source:`, `[[wikilink]]`, or a `raw/<file>` path). `lint.sh` lists the gaps under "Source gaps"; report only.
+13. **Missing `source:`** — every `wiki/records/reading/` page, and every concept/entity page stating a figure (%, ×/倍, ms, GB, 万, million…), has `source:`. `lint.sh` lists them; report only, never fill in or rewrite pages automatically.
 
 ---
 
@@ -207,6 +216,8 @@ status: active
 | `active` | Live, regularly updated page tied to ongoing work (e.g., interview prep). |
 
 When in doubt, prefer `stub` over `refined`. Overstating maturity makes LINT less useful.
+Optional freshness fields: `verified: YYYY-MM-DD` and `review_after: 30d | 90d | 180d | 365d | never` (defaults: records `never`, others `180d`; see `schema.md`).
+`archived` status: outdated or unverifiable pages kept for history, moved under an `Archived` heading at the bottom of `index.md` (never delete; see `schema.md`).
 
 ---
 
