@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -22,6 +24,23 @@ HEADER_RE = re.compile(
     r"[（(]\s*[Rr]ound\s+(?P<round>\d+)\s*/\s*(?P<max_rounds>\d+)\s*[)）]\s*$"
 )
 FIELD_RE = re.compile(r"^(?P<label>[^:：]+?)\s*[:：]\s*(?P<value>.*)$")
+PREMISE_MARK_RE = re.compile(r"\b(verified|refuted)\b", re.IGNORECASE)
+TODO_RE = re.compile(r"\b(TODO|FIXME|XXX)\b")
+BARE_EXCEPT_RE = re.compile(r"^\s*except\s*:")
+EXCEPT_PASS_RE = re.compile(r"^\s*except\s+Exception(?:\s+as\s+\w+)?\s*:\s*pass\b")
+EXCEPT_HEAD_RE = re.compile(r"^\s*except\s+Exception(?:\s+as\s+\w+)?\s*:\s*$")
+EMPTY_CATCH_RE = re.compile(r"catch\s*(?:\([^)]*\))?\s*\{\s*\}")
+CATCH_OPEN_RE = re.compile(r"catch\s*(?:\([^)]*\))?\s*\{\s*$")
+
+PRINCIPLES = [
+    "Prove It Works",
+    "Minimal Diff",
+    "Subtract Before You Add",
+    "Fix Root Causes",
+    "Attack the Premise",
+    "Pointers Not Logs",
+]
+PRINCIPLE_CANON = {p.lower(): p for p in PRINCIPLES}
 
 LABEL_MAP = {
     "conclusion": "conclusion",
@@ -36,6 +55,12 @@ LABEL_MAP = {
     "改动": "touched",
     "next": "next",
     "下一步请求": "next",
+    "principle": "principle",
+    "原则": "principle",
+    "deslop": "deslop",
+    "去水": "deslop",
+    "premises": "premises",
+    "前提": "premises",
 }
 
 DEFAULT_ROLE_CARDS: dict[str, dict[str, list[str]]] = {
@@ -58,7 +83,7 @@ DEFAULT_ROLE_CARDS: dict[str, dict[str, list[str]]] = {
         "Escalate": ["Spec ambiguity, missing secrets, irreversible actions, or env blockers -> BLOCKED to human."],
     },
     "verify": {
-        "Own": ["reports/ only."],
+        "Own": ["accept.sh and reports/** (relative to task dir)."],
         "Forbid": [
             "Editing any implementation or environment file.",
             "Reading the implementer's session transcript.",
@@ -157,6 +182,7 @@ def render_role_card(role: str, own_globs: list[str]) -> str:
 
     return (
         f"# Role: {role}\n\n"
+        "Cite one principle by name in every handoff; see SKILL.md Principles.\n\n"
         + section("Own", own_lines)
         + "\n"
         + section("Forbid", forbid_lines)
@@ -165,6 +191,27 @@ def render_role_card(role: str, own_globs: list[str]) -> str:
         + "\n"
         + section("Escalate", escalate_lines)
     )
+
+
+ACCEPT_TEMPLATE = """#!/usr/bin/env bash
+set -euo pipefail
+
+# Encode goal.md "Done when" as deterministic checks. Exit 0 = PASS, non-zero = FAIL.
+# Examples:
+# 1. HTTP status code check:
+#    test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/health)" = "200"
+# 2. JSON schema/field check:
+#    python3 -c "import json; d=json.load(open('out.json')); assert d['status']=='ok'"
+# 3. Artifact exists and is non-empty:
+#    test -s path/to/artifact.txt
+# 4. CI run conclusion:
+#    test "$(gh run view <id> --json conclusion -q .conclusion)" = "success"
+# 5. End-to-end command exit code:
+#    ./scripts/run_e2e.sh
+
+echo "accept.sh not written yet: encode goal.md Done when as deterministic checks"
+exit 1
+"""
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -192,9 +239,16 @@ def cmd_init(args: argparse.Namespace) -> int:
             die(f"--verifier references unknown role(s): {', '.join(unknown)}. Use one of: {', '.join(roles)}.")
 
     own = parse_own(args.own or [], roles)
+    for v in verifiers:
+        if not own[v]:
+            own[v] = ["accept.sh", "reports/**"]
 
     for sub in ("roles", "handoffs", "logs", "reports"):
         (task_dir / sub).mkdir(parents=True, exist_ok=True)
+
+    accept_path = task_dir / "accept.sh"
+    accept_path.write_text(ACCEPT_TEMPLATE, encoding="utf-8")
+    accept_path.chmod(0o755)
 
     goal_md = (
         f"# Goal\n\n{goal_text}\n\n"
@@ -217,6 +271,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         "round": 1,
         "status": "OPEN",
         "blocked_reason": None,
+        "accept_sha": None,
+        "accept_runs": [],
         "history": [],
         "touches": {},
     }
@@ -237,11 +293,49 @@ def is_ping_pong(touchers: list[str]) -> tuple[str, str] | None:
     return None
 
 
-def pointer_exists(token: str, task_dir: Path) -> bool:
+def resolve_existing_path(token: str, task_dir: Path) -> Path | None:
     p = Path(token)
     if p.is_absolute():
-        return p.exists()
-    return p.exists() or (task_dir / p).exists()
+        return p if p.exists() else None
+    if p.exists():
+        return p
+    cand = task_dir / p
+    return cand if cand.exists() else None
+
+
+def pointer_exists(token: str, task_dir: Path) -> bool:
+    return resolve_existing_path(token, task_dir) is not None
+
+
+def current_resume_epoch(state: dict) -> int:
+    return sum(1 for h in state.get("history", []) if h.get("type") == "resume")
+
+
+def fails_since_resume(state: dict) -> int:
+    count = 0
+    for entry in reversed(state.get("history", [])):
+        if entry.get("type") == "resume":
+            break
+        if entry.get("status") == "FAIL":
+            count += 1
+    return count
+
+
+def parse_principle(raw: str) -> str:
+    parts = re.split(r"\s*[-—–]\s*", raw.strip(), maxsplit=1)
+    name = parts[0].strip()
+    canon = PRINCIPLE_CANON.get(name.lower())
+    if canon is None:
+        die(
+            f"unknown principle '{name}'. "
+            f"Use one of: {', '.join(PRINCIPLES)}."
+        )
+    if len(parts) < 2 or not parts[1].strip():
+        die(
+            f"Principle '{canon}' must include a one-sentence reason: "
+            f"`Principle: {canon} - <one sentence>`."
+        )
+    return canon
 
 
 def validate_pointer(token: str, task_dir: Path) -> None:
@@ -356,14 +450,14 @@ def parse_handoff(text: str, state: dict, task_dir: Path) -> dict:
                 )
             die(
                 f"unrecognized line {line_no}: '{stripped}'. "
-                "Use labeled lines: Conclusion:, Pointers:, Evidence:, Touched: (optional), Next:."
+                "Use labeled lines: Principle:, Conclusion:, Pointers:, Evidence:, Touched:, Deslop:, Premises:, Next:."
             )
 
         label_key = LABEL_MAP.get(m_field.group("label").strip().lower())
         if label_key is None:
             die(
                 f"unknown field '{m_field.group('label').strip()}' on line {line_no}. "
-                "Allowed fields: Conclusion, Pointers, Evidence, Touched, Next."
+                "Allowed fields: Principle, Conclusion, Pointers, Evidence, Touched, Deslop, Premises, Next."
             )
         if label_key in fields:
             die(f"duplicate field '{label_key}' on line {line_no}. Include each field only once.")
@@ -383,6 +477,17 @@ def parse_handoff(text: str, state: dict, task_dir: Path) -> dict:
         if not fields.get(req):
             die(f"missing or empty required field '{req.capitalize()}'. Add `{req.capitalize()}: ...` to the note.")
 
+    principle: str | None = None
+    if status != "BLOCKED":
+        if not fields.get("principle"):
+            die(
+                "missing or empty required field 'Principle'. "
+                f"Add `Principle: <Name> - <one sentence>` using one of: {', '.join(PRINCIPLES)}."
+            )
+        principle = parse_principle(fields["principle"])
+    elif fields.get("principle"):
+        principle = parse_principle(fields["principle"])
+
     pointers = split_csv(fields["pointers"])
     if not pointers:
         die("Pointers must contain at least one path, commit SHA, run id, or URL.")
@@ -396,10 +501,13 @@ def parse_handoff(text: str, state: dict, task_dir: Path) -> dict:
         "to": receiver,
         "status": status,
         "round": hdr_round,
+        "principle": principle,
         "conclusion": fields["conclusion"],
         "pointers": pointers,
         "evidence": evidence,
         "touched": touched,
+        "deslop": fields.get("deslop", ""),
+        "premises": fields.get("premises", ""),
         "next": fields["next"],
     }
 
@@ -455,6 +563,56 @@ def cmd_handoff(args: argparse.Namespace) -> int:
                     f"'{rel_file}' is not yours ({sender} owns {', '.join(sender_globs)}): "
                     f"hand it to {target}."
                 )
+
+    epoch = current_resume_epoch(state)
+    round_runs = [r for r in state.get("accept_runs", []) if r.get("epoch", 0) == epoch]
+    if is_verifier(sender, state) and h_status == "READY" and receiver == "human":
+        latest = round_runs[-1] if round_runs else None
+        if (
+            latest is None
+            or latest.get("round") != state["round"]
+            or latest.get("passed") is not True
+            or state.get("accept_sha") is None
+            or latest.get("sha") != state.get("accept_sha")
+        ):
+            die(
+                "verifier READY -> human requires a passing accept run in the current round "
+                f"using the locked accept.sh. Run `trio.py accept {task_dir}` first."
+            )
+    if is_verifier(sender, state) and h_status == "FAIL":
+        if not any(r.get("round") == state["round"] for r in round_runs):
+            die(
+                "verifier FAIL requires an accept run in the current round. "
+                f"Run `trio.py accept {task_dir}` first (the script decides pass/fail; you interpret failures)."
+            )
+
+    if h_status == "READY" and is_verifier(receiver, state) and not is_verifier(sender, state):
+        deslop_val = parsed["deslop"]
+        deslop_path = resolve_existing_path(deslop_val, task_dir) if deslop_val else None
+        expected_prefix = f"deslop-r{state['round']}"
+        if not deslop_val or deslop_path is None or not deslop_path.is_file() or not deslop_path.name.startswith(expected_prefix):
+            die(
+                f"READY handoff to verifier requires `Deslop: <path>` pointing to an existing "
+                f"`{expected_prefix}*` report. Run `trio.py deslop {task_dir}`, remove slop "
+                "(redundant comments, over-defensive code, dead code, needless abstraction; "
+                "Minimal Diff, Subtract Before You Add), then hand off."
+            )
+
+    if fails_since_resume(state) >= 2 and h_status != "BLOCKED" and not is_verifier(sender, state):
+        prem_val = parsed["premises"]
+        prem_path = resolve_existing_path(prem_val, task_dir) if prem_val else None
+        prem_ok = False
+        if prem_path is not None and prem_path.is_file():
+            prem_ok = any(
+                PREMISE_MARK_RE.search(line)
+                for line in prem_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            )
+        if not prem_ok or parsed["principle"] != "Attack the Premise":
+            die(
+                "after 2+ FAILs since the last resume, non-BLOCKED handoffs require "
+                f"`Premises: <path>` (write reports/premises-r{state['round']}.md with assumptions marked "
+                "verified or refuted with evidence) and `Principle: Attack the Premise - <one sentence>`."
+            )
 
     next_n = sum(1 for entry in state["history"] if "n" in entry) + 1
     filename = f"{next_n:03d}-{sender}-{receiver}-{h_status}.md"
@@ -513,6 +671,13 @@ def cmd_handoff(args: argparse.Namespace) -> int:
             f"After the human decides, run: trio.py resume {task_dir} --note \"<decision>\"\n"
         )
         return 3
+    if h_status == "FAIL" and fails_since_resume(state) == 2:
+        print(
+            "\nAttack the Premise: do not patch the previous approach again. "
+            f"Before the next handoff, write reports/premises-r{state['round']}.md "
+            "listing the assumptions the failed attempts shared, each marked verified or refuted "
+            "with evidence, then propose a new approach."
+        )
     return 0
 
 
@@ -618,6 +783,237 @@ def cmd_run(args: argparse.Namespace) -> int:
     return proc.returncode
 
 
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def cmd_accept(args: argparse.Namespace) -> int:
+    task_dir = Path(args.task_dir)
+    state = load_state(task_dir)
+    script = task_dir / "accept.sh"
+    if not script.is_file():
+        die(f"missing {script}. Create accept.sh encoding goal.md Done when before running accept.")
+
+    sha = file_sha256(script)
+    locked = state.get("accept_sha")
+    if locked is None:
+        state["accept_sha"] = sha
+    elif locked != sha:
+        die(
+            "accept.sh changed after it was locked; acceptance criteria must not drift. "
+            f"A human can run `trio.py relock {task_dir} --note TEXT`"
+        )
+
+    cmd = [str(script.resolve())] if os.access(script, os.X_OK) else ["bash", str(script.resolve())]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    output = proc.stdout or ""
+    logs_dir = task_dir / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    log_path = logs_dir / f"accept-r{state['round']}.log"
+    log_path.write_text(output, encoding="utf-8")
+
+    passed = proc.returncode == 0
+    state.setdefault("accept_runs", []).append(
+        {
+            "round": state["round"],
+            "passed": passed,
+            "exit_code": proc.returncode,
+            "log": log_path.as_posix(),
+            "sha": sha,
+            "ts": utc_now(),
+            "epoch": current_resume_epoch(state),
+        }
+    )
+    save_state(task_dir, state)
+
+    verdict = "PASS" if passed else "FAIL"
+    print(f"{verdict} exit={proc.returncode} log={log_path.as_posix()}")
+    for line in output.splitlines()[-5:]:
+        print(line)
+    return proc.returncode
+
+
+def cmd_relock(args: argparse.Namespace) -> int:
+    task_dir = Path(args.task_dir)
+    state = load_state(task_dir)
+    note = args.note.strip()
+    if not note:
+        die("--note cannot be empty. Explain why accept.sh is being relocked.")
+    script = task_dir / "accept.sh"
+    if not script.is_file():
+        die(f"missing {script}.")
+
+    sha = file_sha256(script)
+    state["accept_sha"] = sha
+    state["history"].append(
+        {
+            "type": "relock",
+            "from": "human",
+            "note": note,
+            "sha": sha,
+            "ts": utc_now(),
+        }
+    )
+    save_state(task_dir, state)
+    print(f"trio: relocked accept.sh (sha256={sha[:12]}...)")
+    return 0
+
+
+def comment_body(line: str) -> str | None:
+    s = line.strip()
+    if s.startswith("#!"):
+        return None
+    for prefix in ("//", "/*", "--", "#"):
+        if s.startswith(prefix):
+            body = s[len(prefix):].strip()
+            if prefix == "/*" and body.endswith("*/"):
+                body = body[:-2].strip()
+            return body
+    return None
+
+
+def analyze_added_lines(path: str, added: int, removed: int, lines: list[str]) -> list[str]:
+    flags: list[str] = []
+    comment_count = 0
+    for idx, line in enumerate(lines):
+        body = comment_body(line)
+        if body is not None:
+            comment_count += 1
+            if body.endswith((";", ")")) or "= " in body:
+                flags.append(f"- `{path}`: commented-out code: `{line.strip()[:80]}`")
+        if TODO_RE.search(line):
+            flags.append(f"- `{path}`: TODO/FIXME/XXX marker: `{line.strip()[:80]}`")
+        if BARE_EXCEPT_RE.match(line):
+            flags.append(f"- `{path}`: bare except: `{line.strip()[:80]}`")
+        elif EXCEPT_PASS_RE.match(line):
+            flags.append(f"- `{path}`: except Exception: pass: `{line.strip()[:80]}`")
+        elif EXCEPT_HEAD_RE.match(line) and idx + 1 < len(lines) and lines[idx + 1].strip() == "pass":
+            flags.append(f"- `{path}`: except Exception: pass: `{line.strip()[:80]}`")
+        if EMPTY_CATCH_RE.search(line):
+            flags.append(f"- `{path}`: empty catch block: `{line.strip()[:80]}`")
+        elif CATCH_OPEN_RE.search(line) and idx + 1 < len(lines) and lines[idx + 1].strip() == "}":
+            flags.append(f"- `{path}`: empty catch block: `{line.strip()[:80]}`")
+
+    if added > 0 and comment_count / added > 0.30:
+        pct = int(round(comment_count * 100 / added))
+        flags.append(f"- `{path}`: comment-only added lines {comment_count}/{added} ({pct}% > 30%)")
+    if removed > 0 and added > 3 * removed:
+        flags.append(f"- `{path}`: patch piling (+{added} / -{removed} > 3x removed)")
+    return flags
+
+
+def cmd_deslop(args: argparse.Namespace) -> int:
+    task_dir = Path(args.task_dir)
+    state = load_state(task_dir)
+    base = args.base
+
+    check = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if check.returncode != 0:
+        die("not inside a git repository; run `trio.py deslop` from inside the repo.")
+
+    numstat = subprocess.run(
+        ["git", "diff", "--numstat", base],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if numstat.returncode != 0:
+        die(f"git diff --numstat {base} failed: {numstat.stderr.strip()}")
+
+    diff_u0 = subprocess.run(
+        ["git", "diff", "-U0", base],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if diff_u0.returncode != 0:
+        die(f"git diff -U0 {base} failed: {diff_u0.stderr.strip()}")
+
+    untracked = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    stats: dict[str, tuple[int, int]] = {}
+    for line in numstat.stdout.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        add_s, rem_s, fpath = parts
+        add_n = 0 if add_s == "-" else int(add_s)
+        rem_n = 0 if rem_s == "-" else int(rem_s)
+        stats[fpath] = (add_n, rem_n)
+
+    added_lines: dict[str, list[str]] = {}
+    current_file: str | None = None
+    for line in diff_u0.stdout.splitlines():
+        if line.startswith("+++ "):
+            target = line[4:].strip()
+            if target == "/dev/null":
+                current_file = None
+            elif target.startswith("b/"):
+                current_file = target[2:]
+            else:
+                current_file = target
+            if current_file is not None:
+                added_lines.setdefault(current_file, [])
+        elif line.startswith("+") and not line.startswith("+++ ") and current_file is not None:
+            added_lines.setdefault(current_file, []).append(line[1:])
+
+    for raw in untracked.stdout.splitlines():
+        fpath = raw.strip()
+        if not fpath:
+            continue
+        p = Path(fpath)
+        if not p.is_file():
+            continue
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        stats[fpath] = (len(lines), 0)
+        added_lines[fpath] = lines
+
+    total_add = sum(a for a, _ in stats.values())
+    total_rem = sum(r for _, r in stats.values())
+    net = total_add - total_rem
+
+    all_flags: list[str] = []
+    rows: list[str] = []
+    for fpath in sorted(stats.keys()):
+        add_n, rem_n = stats[fpath]
+        rows.append(f"| `{fpath}` | +{add_n} | -{rem_n} | {add_n - rem_n:+d} |")
+        all_flags.extend(analyze_added_lines(fpath, add_n, rem_n, added_lines.get(fpath, [])))
+
+    logs_dir = task_dir / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    report_path = logs_dir / f"deslop-r{state['round']}.md"
+
+    report_lines = [
+        f"# Deslop Report (Round {state['round']})",
+        "",
+        f"Base: `{base}` | Files: {len(stats)} | +{total_add} / -{total_rem} | Net: {net:+d}",
+        "",
+        "## Diff Summary",
+        "",
+        "| File | Added | Removed | Net |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    report_lines.extend(rows if rows else ["| (no changes) | +0 | -0 | +0 |"])
+    report_lines.extend(["", "## Flags", ""])
+    report_lines.extend(all_flags if all_flags else ["- (none)"])
+    report_path.write_text("\n".join(report_lines) + "\n", encoding="utf-8")
+
+    print(f"deslop: {len(stats)} file(s), +{total_add} / -{total_rem} (net {net:+d})")
+    print(f"flags: {len(all_flags)} finding(s)")
+    print(f"report: {report_path.as_posix()}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="trio.py",
@@ -653,6 +1049,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("name")
     p_run.add_argument("cmd", nargs=argparse.REMAINDER)
     p_run.set_defaults(func=cmd_run)
+
+    p_accept = sub.add_parser("accept", help="Run locked accept.sh and record the deterministic verdict.")
+    p_accept.add_argument("task_dir")
+    p_accept.set_defaults(func=cmd_accept)
+
+    p_relock = sub.add_parser("relock", help="Human-only: update locked accept.sh sha256 with a note.")
+    p_relock.add_argument("task_dir")
+    p_relock.add_argument("--note", required=True)
+    p_relock.set_defaults(func=cmd_relock)
+
+    p_deslop = sub.add_parser("deslop", help="Generate a diff hygiene report for the current round.")
+    p_deslop.add_argument("task_dir")
+    p_deslop.add_argument("--base", default="HEAD")
+    p_deslop.set_defaults(func=cmd_deslop)
 
     return parser
 
