@@ -26,7 +26,7 @@ Operating protocol for Eric's personal Obsidian knowledge base, built on Andrej 
 iCloud primary:    /Users/eric/Library/Mobile Documents/iCloud~md~obsidian/Documents/LLM-Wiki/
 Workspace mirror:  ~/workspace/obsidian-notes/Notes/    ← snapshot/mirror side, not the primary write target
 Git repo:          ~/workspace/obsidian-notes/           (tracks snapshot/Notes/)
-Snapshot script:   ~/workspace/obsidian-notes/bin/snapshot.sh  (launchd, runs daily at 23:00)
+Snapshot script:   ~/workspace/obsidian-notes/bin/snapshot.sh  (retired: its launchd job is disabled; iCloud is the only sync)
 ```
 
 > **Never run snapshot.sh manually** unless the user explicitly asks.
@@ -58,7 +58,7 @@ Goal: build a global view with minimum tokens. **Scan index.md first, load indiv
 | `python3 bin/jev_wiki.py related "raw/<file>.md"` | Jev ranks every `index.md` entry against the raw source; prints ≤10 pages to update or link | INGEST — instead of reading all of `index.md` |
 | `python3 bin/jev_wiki.py status-audit` | Jev scores every `status: refined` page's completeness; prints the ones that read like stubs | LINT — status-honesty check |
 | `python3 attachments/diagrams/generate_canvas.py` | Regenerate architecture canvas | GRAPH only — never auto-run |
-| `bash bin/snapshot.sh` | Sync iCloud vault to git | **Never run manually** — launchd runs at 23:00 |
+| `bash bin/snapshot.sh` | Retired iCloud-to-git sync | **Never run manually** — the git snapshot is disabled |
 
 Scripts live in `bin/`. Python 3 required.
 
@@ -371,4 +371,4 @@ The wiki is the map and the conclusions; exact details come from `raw/` (Eric 20
 | `raw/` | Immutable source material (read-only) |
 | `bin/lint.sh` + `bin/lint.py` | Automated LINT checks |
 | `bin/ingest-pending.sh` + `bin/ingest_pending.py` | Find unprocessed raw files |
-| `bin/snapshot.sh` | Daily vault sync to git (launchd, do not run manually) |
+| `bin/snapshot.sh` | Retired vault-to-git sync (do not run manually) |

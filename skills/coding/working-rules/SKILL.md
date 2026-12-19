@@ -29,8 +29,7 @@ When the same mistake happens a second time (or once, if it is hard to undo), fi
 project's lessons table (agent-crew: `docs/LESSONS.md`; another project: its own lessons file if it keeps one,
 otherwise say so in the reply): the error class, the rule, what enforces it, which layer, and the feedback numbers.
 Check that table before fixing a repeat, and say in the reply which layer the fix landed in. A second occurrence that
-only gets patched, with no row, will come back (Eric 2026-12-03, FB-116: the Mac worker's drain blocked the queue in
-FB-106 and again in FB-115 before it was recorded).
+only gets patched, with no row, will come back.
 
 A check's error message says how to fix the problem. Checks can be wrong too: when one blocks normal work, record it
 as feedback, relax or remove it, and add a test that the command should pass. Add rules sparingly; nothing that has not
