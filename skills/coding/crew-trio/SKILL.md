@@ -10,6 +10,10 @@ triggers:
   - "小队"
   - "独立验收"
   - "交接单"
+  - "deslop"
+  - "去水"
+  - "attack the premise"
+  - "攻击前提"
 ---
 
 # Crew Trio
@@ -30,6 +34,17 @@ Split large dev + verify engineering tasks across ~3 separate agent sessions coo
 - Small tasks: 2 roles (e.g., `impl,verify`).
 - Never more than 4 roles (`scripts/trio.py` rejects 5+ and tells you to split the task).
 
+## Principles
+
+Every non-`BLOCKED` handoff cites one principle (`Principle: <Name> - <one sentence>`). This is the single rules index sessions follow:
+
+- **Prove It Works**: Show deterministic evidence from real execution, not claims or code reading.
+- **Minimal Diff**: Change only what the task requires; avoid unrelated refactors or patch piling.
+- **Subtract Before You Add**: Remove dead code, redundant comments, and unneeded layers before adding new ones.
+- **Fix Root Causes**: Diagnose and resolve the underlying defect instead of patching symptoms.
+- **Attack the Premise**: After repeated failures, test shared assumptions with evidence before proposing a new approach.
+- **Pointers Not Logs**: Keep raw output in `logs/` or `reports/` and pass only file paths, SHAs, IDs, or URLs.
+
 ## Start
 
 1. Initialize the task directory and edit `goal.md`'s `## Done when` section into checkable criteria:
@@ -44,26 +59,28 @@ python3 scripts/trio.py init <task-dir> --goal "<one-line outcome>" \
 
 ```text
 Role: env
-Read <task-dir>/goal.md and <task-dir>/roles/env.md. Stay strictly inside Own/Forbid.
+Read <task-dir>/goal.md, <task-dir>/roles/env.md, and SKILL.md Principles. Stay inside Own/Forbid.
 Run noisy commands with: python3 <skill-dir>/scripts/trio.py run <task-dir> <name> -- <cmd...>
-When ready or blocked, submit a handoff via: python3 <skill-dir>/scripts/trio.py handoff <task-dir> <file|->
+When ready or blocked, hand off via: python3 <skill-dir>/scripts/trio.py handoff <task-dir> <file|->
 Deliver only the one-line pointer printed by trio.py.
 ```
 
 ```text
 Role: impl
-Read <task-dir>/goal.md and <task-dir>/roles/impl.md. Stay strictly inside Own/Forbid.
+Read <task-dir>/goal.md, <task-dir>/roles/impl.md, and SKILL.md Principles. Stay inside Own/Forbid.
 Run noisy commands with: python3 <skill-dir>/scripts/trio.py run <task-dir> <name> -- <cmd...>
-When ready or blocked, submit a handoff via: python3 <skill-dir>/scripts/trio.py handoff <task-dir> <file|->
+Before every READY to verify, run `trio.py deslop <task-dir>`, clean up slop, and cite `Deslop: <path>`.
+Hand off via: python3 <skill-dir>/scripts/trio.py handoff <task-dir> <file|->
 Never self-approve; deliver only the one-line pointer printed by trio.py.
 ```
 
 ```text
 Role: verify
 Fresh session: do NOT read implementer transcripts.
-Read only <task-dir>/goal.md, <task-dir>/roles/verify.md, incoming handoff file, and referenced artifacts.
-Write your report under <task-dir>/reports/.
-Submit READY -> human only if verifiable evidence proves Done when; else FAIL -> impl.
+Read <task-dir>/goal.md, <task-dir>/roles/verify.md, SKILL.md Principles, the incoming handoff, and referenced artifacts.
+First, encode goal.md Done when into <task-dir>/accept.sh before judging any round.
+On READY, read the Deslop report first, then run `trio.py accept <task-dir>` (script decides pass/fail).
+Write your report under <task-dir>/reports/. Submit READY -> human only after a passing accept run this round; else FAIL -> impl.
 Use: python3 <skill-dir>/scripts/trio.py handoff <task-dir> <file|->
 ```
 
@@ -87,8 +104,10 @@ English example:
 
 ```text
 [impl -> verify] Status: READY (Round 1/3)
+Principle: Prove It Works - lint and dry-run validate the workflow syntax
 Conclusion: Added CI workflow triggered on PR and push
 Pointers: .github/workflows/ci.yml, a1b2c3d, logs/lint.log
+Deslop: logs/deslop-r1.md
 Evidence:
 - lint passed in logs/lint.log
 - dry-run validated workflow syntax
@@ -100,8 +119,10 @@ Chinese example (label aliases accepted by `trio.py`):
 
 ```text
 [impl -> verify] 状态：READY（Round 1/3）
+原则：Prove It Works - 用 lint 和 dry-run 实测工作流语法
 结论：已添加 PR 和 push 触发的 CI 工作流
 产物/指针：.github/workflows/ci.yml，a1b2c3d，logs/lint.log
+去水：logs/deslop-r1.md
 关键证据：
 - logs/lint.log 显示 lint 通过
 改动：.github/workflows/ci.yml
@@ -110,19 +131,20 @@ Chinese example (label aliases accepted by `trio.py`):
 
 ## Independent verifier
 
-- Runs in a fresh session with no implementation context.
-- Reads only `goal.md`, the handoff file, and referenced artifacts.
-- Judges solely whether `goal.md` is actually met by verifiable evidence (CI run, test output, live check).
+- Runs in a fresh session with no implementation context; writes `accept.sh` from `goal.md` `Done when` before judging.
+- On incoming `READY`, reads the `Deslop:` report first, then runs `trio.py accept <task-dir>`.
 - Writes its report under `reports/` and sends `FAIL` back with concrete evidence if anything falls short.
 - Never edits implementation or environment files.
 
 ## Guardrails
 
+- **Deterministic acceptance**: `trio.py accept <task-dir>` runs `accept.sh` (cwd = invocation dir), logs to `logs/accept-r<round>.log`, and locks its sha256. Any drift requires human `trio.py relock <task-dir> --note "<reason>"`. Verifier `READY -> human` requires a passing locked run this round; `FAIL` requires a run this round.
+- **Deslop gate**: `impl` runs `trio.py deslop <task-dir>` (flags TODOs, bare excepts, empty catches, comment-heavy or patch-piled diffs) and cleans up slop before every `READY` to `verify`, passing `Deslop: logs/deslop-r<round>.md`.
+- **Attack the Premise (soft break at 2 FAILs)**: after 2 FAILs since the last resume, non-verifier non-`BLOCKED` handoffs require `Premises: reports/premises-r<round>.md` (assumptions marked `verified`/`refuted` with evidence) and `Principle: Attack the Premise - <one sentence>`.
 - **Round fuse**: default 3 rounds; exceeding `max_rounds` sets `BLOCKED` (exit 3) with `no convergence after N rounds`.
 - **Ping-pong fuse**: if the same file alternates `A, B, A` in `Touched:`, `trio.py` sets `BLOCKED` (exit 3).
-- **Own boundary**: touching a file outside your `--own` globs is rejected (exit 2) naming the owning role (or `human`).
-- **Immediate `BLOCKED` to `human`**: stop and escalate on permissions, secrets, irreversible actions, spending money, or an ambiguous goal. Never guess or work around.
-- After `BLOCKED` (or `DONE`), `trio.py` rejects all handoffs until the human decides and someone runs `python3 scripts/trio.py resume <task-dir> --note "<decision>"`.
+- **Own boundary**: touching a file outside your `--own` globs is rejected (exit 2) naming the owning role (or `human`). Default verifier own globs: `accept.sh` and `reports/**`.
+- **Immediate `BLOCKED` to `human`**: stop and escalate on permissions, secrets, irreversible actions, spending money, or an ambiguous goal. After `BLOCKED` (or `DONE`), run `trio.py resume <task-dir> --note "<decision>"` only after the human decides.
 
 ## Transport
 
