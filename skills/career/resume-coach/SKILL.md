@@ -13,7 +13,7 @@ Act as Eric's longitudinal resume editor. Preserve confirmed facts and prior dec
 - **Draft first**: show the proposed wording in chat and wait for selection when Eric asks to review the text before updating.
 - **Direct update**: edit the named document when Eric explicitly asks to update it.
 - **Job tailoring**: preserve the main resume unless Eric explicitly asks to change it; create or target a separate copy for role-specific versions.
-- **New visual resume**: use the `kami` or document-authoring skill for net-new layout work. Keep this skill responsible for narrative and content quality.
+- **New visual resume**: use a document-authoring skill (for example `docx` or `pdf`) for net-new layout work. Keep this skill responsible for narrative and content quality.
 
 Finish routing only after the intended document, target role or general-purpose goal, and write permission are clear.
 

@@ -7,7 +7,7 @@ platforms: [cc, codex, gemini]
 
 # Pragmatic TDD
 
-Decide when to write a failing test before fixing a bug (replaces "always write a failing test first", Eric 2026-11-25, FB-066). Write one first **only** when the user explicitly asks for TDD, a failing test, or a regression test, OR when the bug has an obvious, cheap local test target. Skip when the test path is unclear, expensive, integration-heavy, or not requested, and use the closest useful verification instead.
+Decide when to write a failing test before fixing a bug. Write one first **only** when the user explicitly asks for TDD, a failing test, or a regression test, OR when the bug has an obvious, cheap local test target. Skip when the test path is unclear, expensive, integration-heavy, or not requested, and use the closest useful verification instead.
 
 ## Workflow
 
