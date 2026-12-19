@@ -1127,7 +1127,7 @@ def test_ship_prompt_allows_feature_branch_pr_merge_deploy_and_keeps_hard_blocks
     go({"goal": "ship it", "repo": repo(env), "ship": True}, env, fake)
     prompt = fake.calls[0]["command"][fake.calls[0]["command"].index("-p") + 1]
     assert "gh pr create" in prompt
-    assert "gh pr merge" in prompt
+    assert "gh pr merge <n> --squash" in prompt  # FB-146: squash by default
     assert "禁止推 master/main" in prompt
     assert "gh api" in prompt
     assert "不要 git commit、git push" not in prompt

@@ -111,7 +111,7 @@ GROUND_RULES_SHIP = (
     GROUND_RULES
     .replace(
         "- 只在当前目录里工作。不要 git commit、git push，不要 deploy，不要安装全局软件。",
-        "- 只在当前目录里工作。不要安装全局软件。可以按仓库 AGENTS.md/CLAUDE.md 的流程 git commit、推送当前 feature 分支（禁止推 master/main，禁止 force-push 共享分支，禁止删除远程分支）、用 gh pr create 开 PR、等检查通过后用 gh pr merge 合并，并用仓库自带的部署脚本部署。",
+        "- 只在当前目录里工作。不要安装全局软件。可以按仓库 AGENTS.md/CLAUDE.md 的流程 git commit、推送当前 feature 分支（禁止推 master/main，禁止 force-push 共享分支，禁止删除远程分支）、用 gh pr create 开 PR、等检查通过后用 gh pr merge <n> --squash 合并（squash，主分支一个提交一个功能），并用仓库自带的部署脚本部署。",
     )
     .replace(
         "- 命令在沙箱里跑不了（缺网络、写不了缓存等）可以直接在沙箱外重跑，会自动批准；但不要 git commit/push、不要部署（kubectl、deploy.sh）、不要删当前目录以外的文件、不要往外部服务写数据（发消息、发 PR、改线上数据）。这些由 hook 硬拦。",
