@@ -5,6 +5,16 @@ Two gates added on 2026-12-09 (agent-crew FB-132). They come from Addy Osmani's 
 - Gate 1, the **brief locks**, runs before the first draft (Workflow step 2).
 - Gate 2, the **adversarial edit**, runs on the draft before the de-AI-tone report, and its anti-smoothing part runs again after the de-AI-tone rewrite (Workflow step 8).
 
+## Gate 0: calm voice (2026-12-19, SKILL.md hard rule 1)
+
+Put this in the writer's brief before drafting, and run it as a check on every revision and after the de-AI-tone rewrite (the de-AI-tone detector does not catch these):
+
+1. **Calm and even.** Does any sentence show off, praise the author, or lecture the reader ("here is how I did it", "you should")? Does the conclusion leave room for discussion?
+2. **No strong or personified wording.** Search for vivid, personified or street-slang phrases and replace them with plain terms. Flagged examples: 「上下文不脏」→「上下文保持专注」, 「有人唱黑脸」→「对抗性检查验证」; also 「外包短工」「扛住」「定死」「白烧」「挑刺」.
+3. **Concise.** Can two sentences become one? Is a modifier there only to add emotion? Cut it.
+
+Report the result as a line in the de-AI-tone report: "tone: calm, N phrases replaced (list)".
+
 ## Gate 1: four brief locks
 
 Write the four locks at the top of the brief. If any lock is empty, ask Eric for it in one message and stop; do not draft around the gap.
