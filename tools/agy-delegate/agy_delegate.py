@@ -4,8 +4,8 @@ The limits live in this code, not in the model (skill: skills/coding/agy-delegat
 - A repo task runs in a fresh git worktree on branch `agy/<run-id>`; the original working tree is never touched.
   A task without a repo runs in its own folder with copies of its input files.
 - agy always runs with `--sandbox`, a JSON schema for its answer, a time limit and an allowed model.
-  agy has two quota buckets: "gemini" (Neon + Orchestrator Neon + Hydrogen + 3.8 Flash) and "argon" (Argon +
-  Orchestrator Argon), each with a weekly
+  agy has two quota buckets: "gemini" (Neon + Orchestrator Neon + Hydrogen + 3.8 Flash) and "carbon" (Carbon, formerly
+  Argon, + Orchestrator Carbon), each with a weekly
   and a 5-hour limit. Below 50% left (recorded with `agy-quota`) a bucket is protected: the task moves to the other one.
   On a quota error the task continues on the other bucket in the same folder; the empty one is skipped for 5 hours.
 - Changed files are read from git / the folder, not from the model. This script runs outside the caller's sandbox,
@@ -41,17 +41,18 @@ from zoneinfo import ZoneInfo
 JST = ZoneInfo("Asia/Tokyo")
 HOME = Path.home()
 SCRIPT = Path(__file__).resolve()
-MODELS = {f"gemini-4-{m}-{e}" for m in ("argon", "hydrogen", "neon") for e in ("low", "medium", "high")} | {
+MODELS = {f"gemini-4-{m}-{e}" for m in ("carbon", "hydrogen", "neon") for e in ("low", "medium", "high")} | {
     "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh", "gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high"}
-ORCHESTRATOR = "gemini-pro-orchestrator-g1-pro"  # Orchestrator (Argon): Argon plans, sub-agents run; Argon's quota
+ORCHESTRATOR = "gemini-pro-orchestrator"  # Orchestrator (Carbon, formerly Argon): Carbon plans, sub-agents run; Carbon's quota
 ORCHESTRATOR_NEON = "gemini-pro-orchestrator-neon"  # Orchestrator (Neon): Neon plans, Hydrogen executes; shared gemini quota
 MODELS |= {ORCHESTRATOR, ORCHESTRATOR_NEON}
-ARGON = {f"gemini-4-argon-{e}" for e in ("low", "medium", "high")} | {ORCHESTRATOR}  # Argon's own quota
+# agy renamed Argon to Carbon (`agy models`, 2026-12-21); the old argon ids are rejected, which broke every fallback.
+CARBON = {f"gemini-4-carbon-{e}" for e in ("low", "medium", "high")} | {ORCHESTRATOR}  # Carbon's own quota
 NEON_HIGH = "gemini-4-neon-high"
 # Eric 2026-12-20: single-model Neon instead of Orchestrator; model switching lowered KV-cache reuse
 # and every planner -> executor handoff lost information.
 DEFAULT_MODEL = NEON_HIGH
-CHAIN = (NEON_HIGH, "gemini-4-argon-high")  # one model per quota bucket, in order of preference
+CHAIN = (NEON_HIGH, "gemini-4-carbon-high")  # one model per quota bucket, in order of preference
 PROTECT = 0.5  # Eric 2026-11-18: below half of a weekly quota left, protect that bucket instead of using it up
 WEEK, FIVE_HOURS = 7 * 86400, 5 * 3600
 QUOTA_ERROR = re.compile(r"quota|exhaust|rate.?limit|limit (reached|exceeded)|\b429\b", re.IGNORECASE)
@@ -866,11 +867,11 @@ def watch(run_id: str, paths: Paths = Paths(), follow: bool = True, out=sys.stdo
 
 # ---- agy quota (per bucket, as agy's quota page groups them) ---------------------------------------------------------
 
-BUCKETS = {"gemini": "gemini", "hydrogen": "gemini", "flash": "gemini", "argon": "argon"}  # names accepted -> bucket
+BUCKETS = {"gemini": "gemini", "hydrogen": "gemini", "flash": "gemini", "carbon": "carbon", "argon": "carbon"}  # names accepted -> bucket
 
 
 def bucket(model: str) -> str:
-    return "argon" if model in ARGON else "gemini"
+    return "carbon" if model in CARBON else "gemini"
 
 
 def agy_quota_left(paths: Paths = Paths(), now: float | None = None) -> dict[str, float]:
@@ -888,7 +889,7 @@ def record_agy_quota(name: str, left_percent: float, paths: Paths = Paths(), ref
                      now: float | None = None) -> dict:
     """Record what agy's quota page shows; the reading expires when the page says the bucket refreshes (default a week)."""
     if name not in BUCKETS or not 0 <= float(left_percent) <= 100:
-        raise TaskError("用法：agy-quota <gemini|argon> <剩余百分比 0-100> [几小时后刷新]（hydrogen、flash 都算 gemini）")
+        raise TaskError("用法：agy-quota <gemini|carbon> <剩余百分比 0-100> [几小时后刷新]（hydrogen、flash 都算 gemini）")
     try:
         data = json.loads(paths.agy_quota.read_text())
     except (OSError, ValueError):

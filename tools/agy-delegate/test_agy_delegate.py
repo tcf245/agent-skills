@@ -210,19 +210,19 @@ def test_agy_failing_is_reported_not_hidden(env):
     assert result["status"] == "error" and "boom" in result["error"]
 
 
-class ArgonOutOfQuota(FakeAgy):
+class CarbonOutOfQuota(FakeAgy):
     def __call__(self, command, cwd, timeout, log):
         model = command[command.index("--model") + 1]
-        if model in agy.ARGON:
+        if model in agy.CARBON:
             self.calls.append({"command": command, "cwd": Path(cwd), "timeout": timeout})
             out = _stream({"status": "ERROR", "error": "RESOURCE_EXHAUSTED: quota exceeded for Gemini 4 Argon weekly limit"})
             return 1, out, ""
         return super().__call__(command, cwd, timeout, log)
 
 
-@pytest.mark.parametrize("first", ["gemini-4-argon-high", agy.ORCHESTRATOR])
+@pytest.mark.parametrize("first", ["gemini-4-carbon-high", agy.ORCHESTRATOR])
 def test_when_argon_is_out_of_quota_the_task_falls_back_to_neon_high_in_the_same_folder(env, first):
-    fake = ArgonOutOfQuota()
+    fake = CarbonOutOfQuota()
     result = go({"goal": "x", "repo": repo(env), "model": first}, env, fake)
     assert [model_of(c) for c in fake.calls] == [first, "gemini-4-neon-high"]
     assert fake.calls[0]["cwd"] == fake.calls[1]["cwd"]
@@ -353,12 +353,12 @@ class OutOfQuota(FakeAgy):
 
 def test_neon_hydrogen_and_flash_share_the_gemini_bucket():
     assert {agy.bucket(m) for m in ("gemini-pro-orchestrator-neon", "gemini-4-neon-high", "gemini-4-hydrogen-high", "gemini-3.8-flash-low")} == {"gemini"}
-    assert {agy.bucket(m) for m in ("gemini-4-argon-low", agy.ORCHESTRATOR)} == {"argon"}
+    assert {agy.bucket(m) for m in ("gemini-4-carbon-low", agy.ORCHESTRATOR)} == {"carbon"}
 
 
 def test_a_model_with_less_than_half_its_quota_left_is_swapped_for_one_with_more(env):
     """Eric 2026-11-18: Argon's weekly quota was down to 19%; below 50% a model is protected, not used up."""
-    agy.record_agy_quota("argon", 18.74, env)
+    agy.record_agy_quota("carbon", 18.74, env)
     fake = FakeAgy()
     result = go({"goal": "x", "repo": repo(env), "model": agy.ORCHESTRATOR}, env, fake)
     assert model_of(fake.calls[0]) == "gemini-4-neon-high"
@@ -366,10 +366,10 @@ def test_a_model_with_less_than_half_its_quota_left_is_swapped_for_one_with_more
 
 
 def test_a_model_with_half_or_more_left_is_used_as_asked(env):
-    agy.record_agy_quota("argon", 50, env)
+    agy.record_agy_quota("carbon", 50, env)
     fake = FakeAgy()
-    result = go({"goal": "x", "repo": repo(env), "model": "gemini-4-argon-high"}, env, fake)
-    assert model_of(fake.calls[0]) == "gemini-4-argon-high" and "model_swapped_from" not in result
+    result = go({"goal": "x", "repo": repo(env), "model": "gemini-4-carbon-high"}, env, fake)
+    assert model_of(fake.calls[0]) == "gemini-4-carbon-high" and "model_swapped_from" not in result
 
 
 def test_flash_asked_for_bulk_text_stays_flash_while_gemini_is_fine(env):
@@ -380,16 +380,16 @@ def test_flash_asked_for_bulk_text_stays_flash_while_gemini_is_fine(env):
 
 def test_when_every_bucket_is_low_the_one_with_most_left_is_used(env):
     agy.record_agy_quota("gemini", 30, env)
-    agy.record_agy_quota("argon", 40, env)
+    agy.record_agy_quota("carbon", 40, env)
     fake = FakeAgy()
     go({"goal": "x", "repo": repo(env)}, env, fake)
-    assert model_of(fake.calls[0]) == "gemini-4-argon-high"
+    assert model_of(fake.calls[0]) == "gemini-4-carbon-high"
 
 
 def test_a_reading_expires_when_its_quota_refreshes(env):
     """The quota page says when each bucket refreshes; after that the reading says nothing."""
-    agy.record_agy_quota("argon", 18.74, env, refresh_hours=157, now=0)
-    assert agy.agy_quota_left(env, now=156 * 3600) == {"argon": 0.1874}
+    agy.record_agy_quota("carbon", 18.74, env, refresh_hours=157, now=0)
+    assert agy.agy_quota_left(env, now=156 * 3600) == {"carbon": 0.1874}
     assert agy.agy_quota_left(env, now=158 * 3600) == {}
 
 
@@ -402,7 +402,7 @@ def test_running_out_mid_task_moves_to_the_other_bucket_and_marks_it_empty_for_f
     """A quota error may be the 5-hour limit, so the bucket is only marked empty for 5 hours."""
     fake = OutOfQuota("gemini")
     result = go({"goal": "x", "repo": repo(env)}, env, fake)
-    assert [model_of(c) for c in fake.calls] == ["gemini-4-neon-high", "gemini-4-argon-high"]
+    assert [model_of(c) for c in fake.calls] == ["gemini-4-neon-high", "gemini-4-carbon-high"]
     assert fake.calls[0]["cwd"] == fake.calls[1]["cwd"]
     assert result["status"] == "done" and result["fallback_from"] == "gemini-4-neon-high"
     import time
@@ -411,7 +411,7 @@ def test_running_out_mid_task_moves_to_the_other_bucket_and_marks_it_empty_for_f
 
 
 def test_when_both_buckets_are_out_the_error_is_returned(env):
-    fake = OutOfQuota("gemini", "argon")
+    fake = OutOfQuota("gemini", "carbon")
     result = go({"goal": "x", "repo": repo(env)}, env, fake)
     assert len(fake.calls) == 2 and result["status"] == "error"
 
@@ -419,7 +419,7 @@ def test_when_both_buckets_are_out_the_error_is_returned(env):
 def test_agy_quota_can_be_recorded_from_the_command_line(env, monkeypatch, capsys):
     monkeypatch.setattr(agy, "Paths", lambda: env)
     assert agy.main(["agy-quota", "argon", "18.74", "157"]) == 0
-    assert json.loads(capsys.readouterr().out)["argon"]["left"] == 0.1874
+    assert json.loads(capsys.readouterr().out)["carbon"]["left"] == 0.1874
     assert agy.main(["agy-quota", "hydrogen", "99"]) == 0  # Hydrogen and Flash are names of the gemini bucket
     assert "gemini" in json.loads(capsys.readouterr().out)
 
@@ -1217,3 +1217,10 @@ def test_wiki_skill_rejects_non_bool(env):
     for bad in ("true", "false", 1, 0, None, []):
         with pytest.raises(agy.TaskError, match="wiki_skill"):
             agy._check({"goal": "x", "wiki": "read", "wiki_skill": bad}, env)
+
+
+def test_the_fallback_model_is_one_agy_still_offers():
+    """2026-12-21: agy renamed Argon to Carbon; a fallback to gemini-4-argon-high failed with "model not recognized"."""
+    assert agy.CHAIN[1] == "gemini-4-carbon-high" and agy.ORCHESTRATOR == "gemini-pro-orchestrator"
+    assert not any("argon" in m for m in agy.MODELS)
+    assert agy.BUCKETS["argon"] == "carbon"  # old readings and habits still map to the right bucket
