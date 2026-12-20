@@ -101,6 +101,18 @@ What agy can and cannot do (probe 2026-11-20, run `20261120-162931-3d5b`): it ha
 
 5. **Report** which part agy did and how you checked it.
 
+
+## Convergence Tasks
+
+When the task is to improve one measurable thing (a latency, a pass rate, a quota cost) over several attempts, write the package so each attempt either proves progress or leaves no trace (adapted from Cursor's `pstack` Hillclimb and Attack the Premise, Lauren Tan, MIT; Eric 2026-12-21, FB-155). Put these in `goal`:
+
+- **Stop predicate**: the target plus a minimum number of attempts, e.g. "at least 30% below baseline and at least 5 attempts", so a lucky first try does not end the run. Never let agy relax it; a real dead end goes in `questions`.
+- **Frozen measure**: one command that prints the metric (median of N runs) and its error count. Check yourself that it separates a known-bad case from the current one before handing it over, and say in `rules` that agy must not change it.
+- **Regression gate**: the tests that must stay green.
+- **One change per attempt**: measure before and after; keep it only when the gain clears the noise and the gate is green, otherwise revert it in full. One `.agy/decisions.tsv` row per attempt, kept or reverted.
+- **Premise check**: when two attempts that share one assumption both fail, the next step is to write that assumption down and test it directly, not another tweak.
+
+The bar in the package is the whole bar: the ground rules already tell agy not to add checks of its own, so state every check you need.
 ## Keep runs short
 
 A run costs time per step, not per token: every file read, edit and command is one more model turn (logs, 2026-11-18/19: one wiki task spent 1,129 s thinking and 917 s in 29 small edits; a test fix thought 218 s against 130 s of commands). The tool's ground rules already tell agy to batch reads, merge edits, run the full check once and stop on environment trouble. Your package decides the rest:

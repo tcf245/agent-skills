@@ -135,6 +135,8 @@ def test_the_prompt_carries_goal_rules_and_the_ground_rules(env):
     assert "沙箱外" in agy.GROUND_RULES
     for rule in ("commit", "push", "deploy", ".env", "沙箱外"):
         assert rule in prompt
+    # The kickoff bar is the whole bar (adapted from pstack worker.md; Eric 2026-12-21, FB-155).
+    assert "验收标准就是全部标准" in prompt and "不要自己再加检查" in prompt
 
 
 def test_the_prompt_carries_the_efficiency_rules(env):
