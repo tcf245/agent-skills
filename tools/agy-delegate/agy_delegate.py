@@ -47,8 +47,11 @@ ORCHESTRATOR = "gemini-pro-orchestrator-g1-pro"  # Orchestrator (Argon): Argon p
 ORCHESTRATOR_NEON = "gemini-pro-orchestrator-neon"  # Orchestrator (Neon): Neon plans, Hydrogen executes; shared gemini quota
 MODELS |= {ORCHESTRATOR, ORCHESTRATOR_NEON}
 ARGON = {f"gemini-4-argon-{e}" for e in ("low", "medium", "high")} | {ORCHESTRATOR}  # Argon's own quota
-DEFAULT_MODEL = ORCHESTRATOR_NEON  # Eric 2026-11-19: Neon replaced Argon and joined the shared 5-hour + weekly pool
-CHAIN = (ORCHESTRATOR_NEON, "gemini-4-argon-high")  # one model per quota bucket, in order of preference
+NEON_HIGH = "gemini-4-neon-high"
+# Eric 2026-12-20: single-model Neon instead of Orchestrator; model switching lowered KV-cache reuse
+# and every planner -> executor handoff lost information.
+DEFAULT_MODEL = NEON_HIGH
+CHAIN = (NEON_HIGH, "gemini-4-argon-high")  # one model per quota bucket, in order of preference
 PROTECT = 0.5  # Eric 2026-11-18: below half of a weekly quota left, protect that bucket instead of using it up
 WEEK, FIVE_HOURS = 7 * 86400, 5 * 3600
 QUOTA_ERROR = re.compile(r"quota|exhaust|rate.?limit|limit (reached|exceeded)|\b429\b", re.IGNORECASE)
