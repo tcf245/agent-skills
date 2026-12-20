@@ -92,6 +92,7 @@ GROUND_RULES = """规则（必须遵守）：
 - 命令被 hook 拦下（“被硬规则 … 拦下”）时照报错里的改法做；觉得规则不对就写进 questions，不要换个写法绕过。
 - 命令在沙箱里跑不了（缺网络、写不了缓存等）可以直接在沙箱外重跑，会自动批准；但不要 git commit/push、不要部署（kubectl、deploy.sh）、不要删当前目录以外的文件、不要往外部服务写数据（发消息、发 PR、改线上数据）。这些由 hook 硬拦。
 - 做完后自己检查结果；给了验收命令就运行它，在 verification 里写命令和结果。
+- 任务给的验收标准就是全部标准：不要自己再加检查、关卡或额外的审查轮。只为当前改动造成的失败运行、或用户会碰到的 bug 停下；改动之前就有的问题在 summary 里写一行，不要顺手去修。
 - 信息不够或需要决定时不要猜：status 写 needs_input，在 questions 里写问题。
 - summary 简短：做了什么、没做什么、要注意什么。
 - 改动超过 3 步时，在当前目录的 .agy/decisions.tsv 记决策日志：第一行表头 ts\\tphase\\tdecision\\twhy\\tevidence\\tresult 六列，制表符分隔；每个决定一行（ts 用 ISO 时间；phase 如 read/plan/edit/verify；evidence 写证据指针，如 文件:行号、命令和它的结果摘要；result 写 ok/failed/superseded 等）；只追加，发现之前的决定错了就加一行新的写明覆盖哪一行，不改不删旧行。做的过程中不要单独为它写文件，在验收通过后最后一次性写入（和最后的改动放在同一次写入里更好）。
