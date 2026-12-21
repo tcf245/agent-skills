@@ -16,6 +16,8 @@ The limits live in this code, not in the model (skill: skills/coding/agy-delegat
 
 Usage:
   agy-delegate run <task.json> [--no-panel]   run a task; prints a JSON result
+  agy-delegate answer <run-id> <answer|@file> continue a needs_input run in the same agy conversation
+  agy-delegate inbox                          list unanswered needs_input runs
   agy-delegate watch <run-id>                 follow a run's progress (what the Rex pane shows)
   agy-delegate cleanup <run-id> [--discard]   remove a run's worktree/branch or folder and close its pane;
                                               refuses while the worktree has uncommitted changes unless --discard
@@ -94,7 +96,7 @@ GROUND_RULES = """规则（必须遵守）：
 - 命令在沙箱里跑不了（缺网络、写不了缓存等）可以直接在沙箱外重跑，会自动批准；但不要 git commit/push、不要部署（kubectl、deploy.sh）、不要删当前目录以外的文件、不要往外部服务写数据（发消息、发 PR、改线上数据）。这些由 hook 硬拦。
 - 做完后自己检查结果；给了验收命令就运行它，在 verification 里写命令和结果。
 - 任务给的验收标准就是全部标准：不要自己再加检查、关卡或额外的审查轮。只为当前改动造成的失败运行、或用户会碰到的 bug 停下；改动之前就有的问题在 summary 里写一行，不要顺手去修。
-- 信息不够或需要决定时不要猜：status 写 needs_input，在 questions 里写问题。
+- 信息不够或需要决定时不要猜：status 写 needs_input，在 questions 里写问题，已做的改动留在目录里；回答会在同一个对话里发给你，你接着做。
 - summary 简短：做了什么、没做什么、要注意什么。
 - 改动超过 3 步时，在当前目录的 .agy/decisions.tsv 记决策日志：第一行表头 ts\\tphase\\tdecision\\twhy\\tevidence\\tresult 六列，制表符分隔；每个决定一行（ts 用 ISO 时间；phase 如 read/plan/edit/verify；evidence 写证据指针，如 文件:行号、命令和它的结果摘要；result 写 ok/failed/superseded 等）；只追加，发现之前的决定错了就加一行新的写明覆盖哪一行，不改不删旧行。做的过程中不要单独为它写文件，在验收通过后最后一次性写入（和最后的改动放在同一次写入里更好）。
 
@@ -583,12 +585,14 @@ def _prompt(spec: dict, paths: Paths, workdir: Path) -> str:
     return "\n\n".join(parts)
 
 
-def _command(spec: dict, prompt: str, paths: Paths) -> list[str]:
+def _command(spec: dict, prompt: str, paths: Paths, conversation_id: str | None = None) -> list[str]:
     command = ["agy", "-p", prompt, "--model", spec["model"], "--sandbox", "--dangerously-skip-permissions",
                "--output-format", "stream-json", "--json-schema", json.dumps(SCHEMA),
                "--print-timeout", f"{spec['max_min'] * 60}s"]
     if spec["wiki"]:
         command += ["--add-dir", str(paths.wiki)]
+    if conversation_id:
+        command += ["--conversation", conversation_id]
     return command
 
 
@@ -670,11 +674,13 @@ def _extended_minutes(log: Path) -> int:
     return sum(int(e.get("by_min", 0)) for e in _events(text) if e.get("event") == "extended")
 
 
-def _call(spec: dict, prompt: str, workdir: Path, paths: Paths, runner: Runner, log: Path) -> dict:
+def _call(spec: dict, prompt: str, workdir: Path, paths: Paths, runner: Runner, log: Path,
+          conversation_id: str | None = None) -> dict:
     """One agy run; returns the fields it decides (status, summary or error, model, tokens)."""
     out = {"model": spec["model"]}
     try:
-        code, stdout, stderr = runner(_command(spec, prompt, paths), workdir, Budget(spec["minutes"], spec["max_min"]), log)
+        code, stdout, stderr = runner(_command(spec, prompt, paths, conversation_id=conversation_id), workdir,
+                                      Budget(spec["minutes"], spec["max_min"]), log)
     except BudgetExceeded as err:
         if err.reason == "stalled":
             msg = f"停滞 {err.stall_min:g} 分钟没有进展，已中止（共跑了 {err.elapsed_min} 分钟）"
@@ -696,6 +702,95 @@ def _call(spec: dict, prompt: str, workdir: Path, paths: Paths, runner: Runner, 
                     "verification_claimed": answer.get("verification", ""), "questions": answer.get("questions", [])}
     if isinstance(answer.get("reply"), str) and answer["reply"]:
         result["reply"] = answer["reply"]
+    return result
+
+
+def _write_json_atomic(path: Path, data: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _inbox_spec(spec: dict) -> dict:
+    """JSON-safe subset of spec persisted in <run_id>.inbox.json so answer() can resume the run."""
+    return {
+        "goal": spec.get("goal", ""),
+        "model": spec["model"],
+        "minutes": spec["minutes"],
+        "max_min": spec["max_min"],
+        "wiki": spec["wiki"],
+        "wiki_skill": spec["wiki_skill"],
+        "verify": spec["verify"],
+        "ship": spec["ship"],
+        "fast": spec.get("fast", False),
+        "requester": spec["requester"],
+        "repo": str(spec["repo"]) if spec["repo"] else None,
+        "extra_files": sorted(spec["extra_files"]),
+    }
+
+
+def _write_inbox(run_id: str, spec: dict, result: dict, paths: Paths) -> Path:
+    inbox_path = paths.runs / f"{run_id}.inbox.json"
+    data = {
+        "run_id": run_id,
+        "conversation_id": result["conversation_id"],
+        "questions": result.get("questions") or [],
+        "asked_at": datetime.now(JST).isoformat(timespec="seconds"),
+        "answered": False,
+        "spec": _inbox_spec(spec),
+    }
+    _write_json_atomic(inbox_path, data)
+    return inbox_path
+
+
+def _invoke(spec: dict, prompt: str, workdir: Path, paths: Paths, runner: Runner, log: Path,
+            result: dict, conversation_id: str | None = None) -> dict:
+    chosen = choose_model(spec["model"], agy_quota_left(paths))
+    if chosen != spec["model"]:
+        _log(log, {"event": "protected", "from": spec["model"], "to": chosen})
+        result["model_swapped_from"] = spec["model"]
+        spec = {**spec, "model": chosen}
+    result |= _call(spec, prompt, workdir, paths, runner, log, conversation_id=conversation_id)
+    first, tried = spec["model"], {bucket(spec["model"])}
+    while result["status"] == "error" and QUOTA_ERROR.search(result.get("error", "")):
+        record_agy_quota(bucket(spec["model"]), 0, paths, refresh_hours=FIVE_HOURS / 3600)  # may be the 5-hour limit
+        nxt = _next_model(tried, agy_quota_left(paths))
+        if nxt is None:
+            break
+        tried.add(bucket(nxt))
+        _log(log, {"event": "fallback", "from": spec["model"], "to": nxt})
+        spec = {**spec, "model": nxt}
+        if "（换了模型接着做" not in prompt:
+            prompt += "\n\n（换了模型接着做：这个目录里可能已有上一次没做完的改动，先看一下现状再继续。）"
+        result |= _call(spec, prompt, workdir, paths, runner, log, conversation_id=conversation_id) | {"fallback_from": first}
+    return spec
+
+
+def _finalize(run_id: str, spec: dict, workdir: Path, branch: str | None, paths: Paths, log: Path,
+              before: dict, wiki_before: dict, started: float, result: dict) -> dict:
+    result["seconds"] = round(time.monotonic() - started)
+    if decisions := _collect_decisions(workdir, paths.runs / f"{run_id}.decisions.tsv"):
+        result["decisions"] = decisions
+    extra_paths = set(spec["extra_files"])
+    result["files_changed"] = (
+        [f for f in _git_changed(workdir) if f not in extra_paths]
+        if branch
+        else [n for n in _changed(before, _snapshot(workdir)) if not n.startswith("inputs/") and n not in extra_paths]
+    )
+    warnings = []
+    if spec["wiki"]:
+        result["wiki_changed"] = _changed(wiki_before, _snapshot(paths.wiki))
+        if spec["wiki"] == "read" and result["wiki_changed"]:
+            warnings.append("只读任务却改了 wiki 文件，请检查 wiki_changed")
+    if "decisions" not in result and len(result["files_changed"]) > 3:
+        warnings.append(f"改了 {len(result['files_changed'])} 个文件但没有 decisions.tsv")
+    if warnings:
+        result["warning"] = "；".join(warnings)
+    if result.get("status") == "needs_input" and result.get("conversation_id"):
+        result["inbox"] = str(_write_inbox(run_id, spec, result, paths))
+    _log(log, {"event": "finished", "status": result["status"], "files_changed": result["files_changed"]})
+    _ledger(paths, spec, result)
     return result
 
 
@@ -725,45 +820,117 @@ def run(task: dict, paths: Paths = Paths(), runner: Runner = _run_agy, opener: O
         result["setup"] = setup(workdir)
         _log(log, {"event": "setup", **result["setup"]})
     prompt = _prompt(spec, paths, workdir)
-    chosen = choose_model(spec["model"], agy_quota_left(paths))
-    if chosen != spec["model"]:
-        _log(log, {"event": "protected", "from": spec["model"], "to": chosen})
-        result["model_swapped_from"] = spec["model"]
-        spec = {**spec, "model": chosen}
-    result |= _call(spec, prompt, workdir, paths, runner, log)
-    first, tried = spec["model"], {bucket(spec["model"])}
-    while result["status"] == "error" and QUOTA_ERROR.search(result.get("error", "")):
-        record_agy_quota(bucket(spec["model"]), 0, paths, refresh_hours=FIVE_HOURS / 3600)  # may be the 5-hour limit
-        nxt = _next_model(tried, agy_quota_left(paths))
-        if nxt is None:
-            break
-        tried.add(bucket(nxt))
-        _log(log, {"event": "fallback", "from": spec["model"], "to": nxt})
-        spec = {**spec, "model": nxt}
-        if "（换了模型接着做" not in prompt:
-            prompt += "\n\n（换了模型接着做：这个目录里可能已有上一次没做完的改动，先看一下现状再继续。）"
-        result |= _call(spec, prompt, workdir, paths, runner, log) | {"fallback_from": first}
-    result["seconds"] = round(time.monotonic() - started)
-    if decisions := _collect_decisions(workdir, paths.runs / f"{run_id}.decisions.tsv"):
-        result["decisions"] = decisions
-    extra_paths = set(spec["extra_files"])
-    result["files_changed"] = (
-        [f for f in _git_changed(workdir) if f not in extra_paths]
-        if branch
-        else [n for n in _changed(before, _snapshot(workdir)) if not n.startswith("inputs/") and n not in extra_paths]
+    spec = _invoke(spec, prompt, workdir, paths, runner, log, result)
+    return _finalize(run_id, spec, workdir, branch, paths, log, before, wiki_before, started, result)
+
+
+def _read_answer(raw: str) -> str:
+    if raw.startswith("@"):
+        path = Path(raw[1:]).expanduser()
+        if not path.is_file():
+            raise TaskError(f"Answer file not found: {path}")
+        return path.read_text(encoding="utf-8")
+    return raw
+
+
+def answer(run_id: str, text: str, paths: Paths = Paths(), runner: Runner = _run_agy) -> dict:
+    """Answer a parked needs_input run and continue in the same agy conversation and workdir."""
+    if not run_id or "/" in run_id or run_id.startswith("."):
+        raise TaskError("Invalid run_id")
+    inbox_path = paths.runs / f"{run_id}.inbox.json"
+    if not inbox_path.is_file():
+        raise TaskError(f"No inbox found for run {run_id}")
+    try:
+        entry = json.loads(inbox_path.read_text(encoding="utf-8"))
+    except ValueError as err:
+        raise TaskError(f"Invalid inbox file: {inbox_path}") from err
+    if not isinstance(entry, dict):
+        raise TaskError(f"Invalid inbox file: {inbox_path}")
+    if entry.get("answered"):
+        raise TaskError(f"Run {run_id} has already been answered")
+    conversation_id = entry.get("conversation_id")
+    if not isinstance(conversation_id, str) or not conversation_id.strip():
+        raise TaskError(f"Run {run_id} has no conversation_id")
+    workdir = paths.runs / run_id
+    if not workdir.is_dir():
+        raise TaskError(f"Workdir for run {run_id} is gone: {workdir}")
+    answer_text = _read_answer(text).strip()
+    if not answer_text:
+        raise TaskError("Answer cannot be empty")
+
+    saved = entry.get("spec") or {}
+    repo_str = saved.get("repo")
+    spec = {
+        "goal": saved.get("goal", ""),
+        "model": saved.get("model", DEFAULT_MODEL),
+        "minutes": int(saved.get("minutes", DEFAULT_MINUTES)),
+        "max_min": int(saved.get("max_min", DEFAULT_CAP_MINUTES)),
+        "wiki": saved.get("wiki"),
+        "wiki_skill": saved.get("wiki_skill", True),
+        "verify": saved.get("verify"),
+        "ship": bool(saved.get("ship", False)),
+        "fast": bool(saved.get("fast", False)),
+        "requester": saved.get("requester", ""),
+        "repo": Path(repo_str) if repo_str else None,
+        "extra_files": list(saved.get("extra_files") or []),
+    }
+    branch = f"agy/{run_id}" if spec["repo"] else None
+    log = paths.runs / f"{run_id}.log.jsonl"
+    answered_at = datetime.now(JST).isoformat(timespec="seconds")
+    entry["answered"] = True
+    entry["answered_at"] = answered_at
+    entry["answer"] = answer_text
+    _write_json_atomic(inbox_path, entry)
+    _log(log, {"event": "answered", "at": answered_at, "answer": answer_text[:200], "conversation_id": conversation_id})
+
+    before = _snapshot(workdir) if not branch else {}
+    wiki_before = _snapshot(paths.wiki) if spec["wiki"] else {}
+    started = time.monotonic()
+    result = {
+        "run_id": run_id,
+        "workdir": str(workdir),
+        "branch": branch,
+        "repo": str(spec["repo"]) if spec["repo"] else None,
+        "verify": spec["verify"],
+        "log": str(log),
+        "extra_files": sorted(spec["extra_files"]),
+        "fast": spec["fast"],
+        "resumed": True,
+    }
+    if spec["ship"]:
+        result["ship"] = True
+    prompt = (
+        f"回答你上一轮的问题：\n{answer_text}\n\n"
+        f"在同一个运行目录（{workdir}）里接着做原来的任务，规则不变；做完照原来的 JSON 格式交卷。"
     )
-    warnings = []
-    if spec["wiki"]:
-        result["wiki_changed"] = _changed(wiki_before, _snapshot(paths.wiki))
-        if spec["wiki"] == "read" and result["wiki_changed"]:
-            warnings.append("只读任务却改了 wiki 文件，请检查 wiki_changed")
-    if "decisions" not in result and len(result["files_changed"]) > 3:
-        warnings.append(f"改了 {len(result['files_changed'])} 个文件但没有 decisions.tsv")
-    if warnings:
-        result["warning"] = "；".join(warnings)
-    _log(log, {"event": "finished", "status": result["status"], "files_changed": result["files_changed"]})
-    _ledger(paths, spec, result)
-    return result
+    spec = _invoke(spec, prompt, workdir, paths, runner, log, result, conversation_id=conversation_id)
+    if result.get("status") == "error":  # the answer never reached agy's turn end: keep the question open for a retry
+        entry["answered"] = False
+        _write_json_atomic(inbox_path, entry)
+        result["inbox"] = str(inbox_path)
+    return _finalize(run_id, spec, workdir, branch, paths, log, before, wiki_before, started, result)
+
+
+def inbox(paths: Paths = Paths()) -> list[dict]:
+    """List unanswered needs_input runs waiting in paths.runs."""
+    if not paths.runs.is_dir():
+        return []
+    waiting = []
+    for file in sorted(paths.runs.glob("*.inbox.json")):
+        try:
+            entry = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(entry, dict) or entry.get("answered"):
+            continue
+        run_id = entry.get("run_id") or file.name.removesuffix(".inbox.json")
+        waiting.append({
+            "run_id": run_id,
+            "questions": entry.get("questions") or [],
+            "asked_at": entry.get("asked_at"),
+            "workdir": str(paths.runs / run_id),
+        })
+    return waiting
 
 
 def _log(log: Path, event: dict) -> None:
@@ -773,7 +940,7 @@ def _log(log: Path, event: dict) -> None:
 
 def _ledger(paths: Paths, spec: dict, result: dict) -> None:
     line = {"at": datetime.now(JST).isoformat(timespec="seconds"), "run_id": result["run_id"], "requester": spec["requester"],
-            "goal": spec["goal"][:200], "model": result["model"],
+            "goal": spec.get("goal", "")[:200], "model": result["model"],
             "conversation_id": result.get("conversation_id"), "timing": result.get("timing"), "fallback_from": result.get("fallback_from"), "repo": result["repo"], "wiki": spec["wiki"],
             "wiki_skill": spec["wiki_skill"], "fast": spec["fast"],
             "status": result["status"], "seconds": result["seconds"], "tokens": result.get("tokens"),
@@ -799,6 +966,7 @@ def cleanup(run_id: str, paths: Paths = Paths(), closer: Closer = _close_panel, 
         shutil.rmtree(workdir)
     (paths.runs / f"{run_id}.log.jsonl").unlink(missing_ok=True)
     (paths.runs / f"{run_id}.ship").unlink(missing_ok=True)
+    (paths.runs / f"{run_id}.inbox.json").unlink(missing_ok=True)
     panel = paths.runs / f"{run_id}.panel"
     if panel.is_file():
         try:
@@ -825,6 +993,8 @@ def describe(event: dict) -> str | None:
         return f"🛡️ {event['from']} 的额度剩不到一半，留着；改用 {event['to']}"
     if kind == "extended":
         return f"⏱️ 有进展，续期 {event.get('by_min')} 分钟（已跑 {event.get('elapsed_min')} 分钟）"
+    if kind == "answered":
+        return f"💬 已回答：{event.get('answer', '')}"
     if kind == "finished":
         files = ", ".join(event.get("files_changed") or []) or "无"
         return f"🏁 结束：{event.get('status')} · 改动文件：{files}"
@@ -967,7 +1137,7 @@ def statusline(stdin: str, paths: Paths = Paths(), now: float | None = None) -> 
 
 
 def main(argv: list[str]) -> int:
-    commands = {"run", "watch", "cleanup", "quota", "agy-quota", "statusline"}
+    commands = {"run", "answer", "inbox", "watch", "cleanup", "quota", "agy-quota", "statusline"}
     if not argv or argv[0] not in commands:
         print(__doc__.split("Usage:")[1].strip(), file=sys.stderr)
         return 2
@@ -984,6 +1154,9 @@ def main(argv: list[str]) -> int:
                 record_agy_quota(argv[1], float(argv[2]), paths, float(argv[3]) if len(argv) > 3 else None)
             print(json.dumps({name: {"left": left} for name, left in agy_quota_left(paths).items()}, ensure_ascii=False))
             return 0
+        if argv[0] == "inbox":
+            print(json.dumps(inbox(paths=Paths()), ensure_ascii=False, indent=1))
+            return 0
         if argv[0] == "watch":
             watch(argv[1])
             return 0
@@ -991,10 +1164,15 @@ def main(argv: list[str]) -> int:
             cleanup(argv[1], discard="--discard" in argv)
             print(json.dumps({"cleaned": argv[1]}))
             return 0
-        task = json.loads(Path(argv[1]).read_text())
-        if "--no-panel" in argv:
-            task["panel"] = False
-        result = run(task)
+        if argv[0] == "answer":
+            if len(argv) < 3:
+                raise TaskError("Usage: agy-delegate answer <run-id> <answer|@file>")
+            result = answer(argv[1], argv[2], paths=Paths())
+        else:
+            task = json.loads(Path(argv[1]).read_text())
+            if "--no-panel" in argv:
+                task["panel"] = False
+            result = run(task)
     except (TaskError, ValueError, OSError, IndexError, subprocess.CalledProcessError) as error:
         print(json.dumps({"status": "refused", "error": str(error)}, ensure_ascii=False))
         return 2
