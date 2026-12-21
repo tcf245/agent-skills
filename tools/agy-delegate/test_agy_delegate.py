@@ -1224,3 +1224,186 @@ def test_the_fallback_model_is_one_agy_still_offers():
     assert agy.CHAIN[1] == "gemini-4-carbon-high" and agy.ORCHESTRATOR == "gemini-pro-orchestrator"
     assert not any("argon" in m for m in agy.MODELS)
     assert agy.BUCKETS["argon"] == "carbon"  # old readings and habits still map to the right bucket
+
+
+# ---- 2026-12-21: resume needs_input in the same conversation (FB-158) ----
+
+def _needs_input(conv_id: str | None = "conv-42", questions: list[str] | None = None) -> dict:
+    return {
+        "status": "SUCCESS",
+        "conversation_id": conv_id,
+        "structured_output": {
+            "status": "needs_input",
+            "summary": "Need a decision before finishing",
+            "questions": questions if questions is not None else ["Use option A or B?"],
+        },
+        "usage": {"total_tokens": 500},
+    }
+
+
+def test_needs_input_writes_inbox_with_conversation_id_questions_and_safe_spec(env):
+    secret = "tok_secret_value_123"
+    fake = FakeAgy(
+        edit=lambda cwd: (cwd / "a.txt").write_text("partial\n"),
+        result=_needs_input("conv-42", ["Keep legacy flag?"]),
+    )
+    res = go(
+        {"goal": "refactor flag", "repo": repo(env), "verify": "pytest -q", "requester": "eric",
+         "extra_files": {"note.txt": secret}},
+        env,
+        fake,
+    )
+    assert res["status"] == "needs_input"
+    inbox_path = Path(res["inbox"])
+    assert inbox_path == env.runs / f"{res['run_id']}.inbox.json"
+    assert inbox_path.is_file()
+    data = json.loads(inbox_path.read_text(encoding="utf-8"))
+    assert data["run_id"] == res["run_id"]
+    assert data["conversation_id"] == "conv-42"
+    assert data["questions"] == ["Keep legacy flag?"]
+    assert data["answered"] is False
+    assert "+09:00" in data["asked_at"]
+    assert data["spec"]["model"] == agy.DEFAULT_MODEL
+    assert data["spec"]["verify"] == "pytest -q"
+    assert data["spec"]["requester"] == "eric"
+    assert data["spec"]["repo"] == repo(env)
+    assert data["spec"]["extra_files"] == ["note.txt"]
+    assert secret not in inbox_path.read_text(encoding="utf-8")
+
+
+def test_needs_input_without_conversation_id_does_not_write_inbox(env):
+    res = go({"goal": "x", "repo": repo(env)}, env, FakeAgy(result=_needs_input(None)))
+    assert res["status"] == "needs_input"
+    assert "inbox" not in res
+    assert not (env.runs / f"{res['run_id']}.inbox.json").exists()
+
+
+def test_answer_resumes_same_conversation_in_same_workdir_and_marks_inbox_answered(env):
+    first = FakeAgy(
+        edit=lambda cwd: (cwd / "a.txt").write_text("partial\n"),
+        result=_needs_input("conv-99", ["Option A or B?"]),
+    )
+    res1 = go({"goal": "update a.txt", "repo": repo(env)}, env, first)
+    run_id = res1["run_id"]
+
+    second = FakeAgy(
+        edit=lambda cwd: (cwd / "a.txt").write_text("final A\n"),
+        result={**OK, "conversation_id": "conv-99"},
+    )
+    res2 = agy.answer(run_id, "Go with option A", paths=env, runner=second)
+
+    assert len(second.calls) == 1
+    cmd = second.calls[0]["command"]
+    assert cmd[cmd.index("--conversation") + 1] == "conv-99"
+    prompt = cmd[cmd.index("-p") + 1]
+    assert "Go with option A" in prompt
+    assert res1["workdir"] in prompt
+    assert second.calls[0]["cwd"] == Path(res1["workdir"])
+    assert res2["resumed"] is True
+    assert res2["status"] == "done"
+    assert res2["run_id"] == run_id
+    assert res2["workdir"] == res1["workdir"]
+    assert res2["branch"] == res1["branch"]
+    assert res2["files_changed"] == ["a.txt"]
+    assert "inbox" not in res2
+
+    inbox_data = json.loads((env.runs / f"{run_id}.inbox.json").read_text(encoding="utf-8"))
+    assert inbox_data["answered"] is True
+    assert inbox_data["answer"] == "Go with option A"
+    assert "+09:00" in inbox_data["answered_at"]
+
+    log_events = list(agy._events(Path(res1["log"]).read_text(encoding="utf-8")))
+    assert any(e.get("event") == "answered" for e in log_events)
+
+
+def test_answer_supports_at_file_and_cli_subcommands(env, tmp_path, monkeypatch, capsys):
+    res1 = go({"goal": "x", "repo": repo(env)}, env, FakeAgy(result=_needs_input("conv-at", ["Which one?"])))
+    run_id = res1["run_id"]
+
+    monkeypatch.setattr(agy, "Paths", lambda: env)
+    assert agy.main(["inbox"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed == [{"run_id": run_id, "questions": ["Which one?"], "asked_at": listed[0]["asked_at"], "workdir": res1["workdir"]}]
+
+    ans_file = tmp_path / "reply.txt"
+    ans_file.write_text("Use option B from file\n", encoding="utf-8")
+    second = FakeAgy(result={**OK, "conversation_id": "conv-at"})
+    res2 = agy.answer(run_id, f"@{ans_file}", paths=env, runner=second)
+    prompt = second.calls[0]["command"][second.calls[0]["command"].index("-p") + 1]
+    assert "Use option B from file" in prompt
+    assert res2["status"] == "done" and res2["resumed"] is True
+
+
+def test_answer_refuses_missing_inbox_double_answer_empty_conv_id_or_missing_workdir(env):
+    with pytest.raises(agy.TaskError):
+        agy.answer("20261221-000000-dead", "yes", paths=env, runner=FakeAgy())
+
+    res1 = go({"goal": "x", "repo": repo(env)}, env, FakeAgy(result=_needs_input("conv-1")))
+    agy.answer(res1["run_id"], "first answer", paths=env, runner=FakeAgy())
+    with pytest.raises(agy.TaskError):
+        agy.answer(res1["run_id"], "second answer", paths=env, runner=FakeAgy())
+
+    res2 = go({"goal": "y", "repo": repo(env)}, env, FakeAgy(result=_needs_input("conv-2")))
+    inbox_path = env.runs / f"{res2['run_id']}.inbox.json"
+    data = json.loads(inbox_path.read_text(encoding="utf-8"))
+    data["conversation_id"] = ""
+    inbox_path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(agy.TaskError):
+        agy.answer(res2["run_id"], "hi", paths=env, runner=FakeAgy())
+
+    res3 = go({"goal": "z"}, env, FakeAgy(result=_needs_input("conv-3")))
+    __import__("shutil").rmtree(Path(res3["workdir"]))
+    with pytest.raises(agy.TaskError):
+        agy.answer(res3["run_id"], "hi", paths=env, runner=FakeAgy())
+
+
+def test_second_needs_input_overwrites_inbox_as_unanswered(env):
+    res1 = go({"goal": "x", "repo": repo(env)}, env, FakeAgy(result=_needs_input("conv-7", ["Q1?"])))
+    run_id = res1["run_id"]
+    res2 = agy.answer(run_id, "A1", paths=env, runner=FakeAgy(result=_needs_input("conv-7", ["Q2?"])))
+    assert res2["status"] == "needs_input" and res2["resumed"] is True
+    assert res2["inbox"] == str(env.runs / f"{run_id}.inbox.json")
+    data = json.loads(Path(res2["inbox"]).read_text(encoding="utf-8"))
+    assert data["answered"] is False
+    assert data["questions"] == ["Q2?"]
+    assert data["conversation_id"] == "conv-7"
+
+    res3 = agy.answer(run_id, "A2", paths=env, runner=FakeAgy(result={**OK, "conversation_id": "conv-7"}))
+    assert res3["status"] == "done" and res3["resumed"] is True
+
+
+def test_inbox_listing_shows_only_unanswered_and_cleanup_removes_inbox_file(env):
+    r1 = go({"goal": "q1", "repo": repo(env)}, env, FakeAgy(result=_needs_input("c-1", ["Q1"])))
+    r2 = go({"goal": "q2", "repo": repo(env)}, env, FakeAgy(result=_needs_input("c-2", ["Q2"])))
+    agy.answer(r1["run_id"], "done", paths=env, runner=FakeAgy(result={**OK, "conversation_id": "c-1"}))
+
+    items = agy.inbox(paths=env)
+    assert [i["run_id"] for i in items] == [r2["run_id"]]
+    assert items[0]["questions"] == ["Q2"]
+    assert items[0]["workdir"] == r2["workdir"]
+    assert "+09:00" in items[0]["asked_at"]
+
+    inbox_file = env.runs / f"{r2['run_id']}.inbox.json"
+    assert inbox_file.is_file()
+    agy.cleanup(r2["run_id"], paths=env, closer=no_panel)
+    assert not inbox_file.exists()
+    assert agy.inbox(paths=env) == []
+
+
+def test_ground_rules_say_answer_arrives_in_the_same_conversation():
+    assert "同一个对话" in agy.GROUND_RULES
+    assert "同一个对话" in agy.GROUND_RULES_SHIP
+
+
+def test_answer_reopens_inbox_when_the_resumed_run_errors(env):
+    """FB-158: if the resumed agy call errors before finishing its turn, the run can be answered again."""
+    res1 = go({"goal": "x", "repo": repo(env)}, env, FakeAgy(result=_needs_input("conv-err", ["Which one?"])))
+    run_id = res1["run_id"]
+    broken = FakeAgy(result={"status": "ERROR", "error": "agy crashed", "conversation_id": "conv-err"}, returncode=1)
+    res2 = agy.answer(run_id, "B", paths=env, runner=broken)
+    assert res2["status"] == "error"
+    assert res2["inbox"].endswith(f"{run_id}.inbox.json")
+    assert json.loads((env.runs / f"{run_id}.inbox.json").read_text(encoding="utf-8"))["answered"] is False
+    assert [e["run_id"] for e in agy.inbox(paths=env)] == [run_id]
+    res3 = agy.answer(run_id, "B", paths=env, runner=FakeAgy(result={**OK, "conversation_id": "conv-err"}))
+    assert res3["status"] == "done"
