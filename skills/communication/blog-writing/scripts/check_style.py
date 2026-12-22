@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check a blog draft against the style rules that can be counted (agent-crew FB-160).
+"""Check a blog draft against the rules that can be counted: style (agent-crew FB-160) and, for an experience report,
+the reasoning chain written before it (agent-crew FB-162).
 
 Usage: check_style.py DRAFT.md [...]      exit 1 when an error is found; warnings do not fail
 
@@ -159,13 +160,89 @@ def check(text: str) -> list[Finding]:
     return found
 
 
+# An experience report is drafted from chain.md next to it; the format is in references/experience-report.md.
+GENRES = ("experience", "project", "other")
+STEP_FIELDS = ("why", "did", "solved", "left", "source")
+CAUSE_FIELDS = ("phenomenon", "mechanism", "evidence", "type")
+EVIDENCE_TYPES = ("measured", "cited", "inferred")
+PLACEHOLDER_RE = re.compile(r"(?i)^(?:待补.*|待定.*|不详|未知|无|没有|tbd.*|todo.*|n/?a|none|[-?？…. ]*)$")
+SOURCE_RE = re.compile(r"https?://|\[\[|#\d+|FB-\d+|[\w-]+/[\w./-]+|\w\.md\b|「[^」]+」|\d{4}-\d{2}-\d{2}")
+
+
+def check_chain(text: str) -> list[Finding]:
+    """Return what is missing from a chain.md. Whether the reasoning holds is for a reader to judge."""
+    found: list[Finding] = []
+
+    def add(line: int, matched: str, fix: str) -> None:
+        found.append(Finding(line, ERROR, "chain", matched, fix))
+
+    main_line = ""
+    blocks: list[tuple[int, str, str, dict[str, str]]] = []
+    fields: dict[str, str] | None = None
+    key = ""
+    for i, line in enumerate(text.splitlines(), start=1):
+        heading = re.match(r"##\s+(Step|Cause):\s*(.*)", line)
+        field = re.match(r"-\s+([a-z]+):\s*(.*)", line)
+        if heading:
+            fields = {}
+            blocks.append((i, heading.group(1), heading.group(2).strip(), fields))
+        elif line.startswith("#"):
+            fields = None
+        elif line.lower().startswith("main line:"):
+            main_line = line.split(":", 1)[1].strip()
+        elif fields is not None and field:
+            key = field.group(1)
+            fields[key] = field.group(2).strip()
+        elif fields and key and line.startswith("  "):  # a wrapped value
+            fields[key] = f"{fields[key]} {line.strip()}".strip()
+
+    if PLACEHOLDER_RE.match(main_line):
+        add(1, "main line", "写一句 `main line: ...`，说清现在的结论和怎么走到这里")
+    for kind, least in (("Step", 2), ("Cause", 1)):
+        if sum(b[1] == kind for b in blocks) < least:
+            add(1, f"## {kind}:", f"至少要有 {least} 个 `## {kind}: ...`")
+    for line_no, kind, name, values in blocks:
+        for wanted in STEP_FIELDS if kind == "Step" else CAUSE_FIELDS:
+            if PLACEHOLDER_RE.match(values.get(wanted, "")):
+                add(line_no, f"{name} / {wanted}", "素材里没有就在线程里问 Eric，不要自己补写")
+        source = values.get("source", "")
+        if kind == "Step" and not PLACEHOLDER_RE.match(source) and not SOURCE_RE.search(source):
+            add(line_no, f"{name} / source", "写能查到的出处：链接、文件路径、[[页面]]、日期、反馈编号或「原话」")
+        kind_of_evidence = values.get("type", "")
+        if kind == "Cause" and kind_of_evidence and kind_of_evidence not in EVIDENCE_TYPES:
+            add(line_no, f"{name} / type", f"只能是 {', '.join(EVIDENCE_TYPES)}")
+    causes = [b[3] for b in blocks if b[1] == "Cause"]
+    if causes and all(PLACEHOLDER_RE.match(c.get("against", "")) for c in causes):
+        add(1, "against", "至少一个 Cause 要写 `- against:`，放和结论相反的资料或事实")
+    return found
+
+
+def check_genre(path: Path) -> list[Finding]:
+    """A Chinese post names its genre; an experience report also needs a complete chain.md beside it."""
+    meta, _ = _split_frontmatter(path.read_text(encoding="utf-8").splitlines())
+    if "slug" not in meta or meta.get("lang", (0, "zh"))[1].strip("'\"") != "zh":  # English follows the Chinese
+        return []
+    line_no, genre = meta.get("genre", (1, ""))
+    genre = genre.strip("'\"")
+    if genre not in GENRES:
+        fix = "frontmatter 写 genre: experience（讲实践、比较做法）、project（介绍项目）或 other"
+        return [Finding(line_no, ERROR, "genre", genre or "(missing)", fix)]
+    if genre != "experience":
+        return []
+    chain = path.with_name("chain.md")
+    if not chain.is_file():
+        fix = "经验报告先写推理链再动笔，格式见 blog-writing 的 references/experience-report.md"
+        return [Finding(line_no, ERROR, "chain", "chain.md (missing)", fix)]
+    return [Finding(f.line, f.level, f.rule, f"chain.md {f.text}", f.fix) for f in check_chain(chain.read_text(encoding="utf-8"))]
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__, file=sys.stderr)
         return 2
     failed = False
     for name in argv:
-        findings = check(Path(name).read_text(encoding="utf-8"))
+        findings = check(Path(name).read_text(encoding="utf-8")) + check_genre(Path(name))
         errors = sum(f.level == ERROR for f in findings)
         failed = failed or errors > 0
         print(f"{name}: {errors} errors, {len(findings) - errors} warnings")

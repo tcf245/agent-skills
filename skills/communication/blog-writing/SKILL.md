@@ -48,7 +48,7 @@ Eric's blog reads from a Notion database. You research the subject from primary 
 
 Blog writing belongs to the **博客编辑 persona in agent-crew's `#blog` channel** (`personas/blog.yaml`). Eric posts ideas there, and the reading partner forwards distilled `#reading` discussions with `archive_and_handoff(to="blog")`. The persona runs in the crew Pod with no Bash, Notion MCP or agy, so it differs from the workflow below in four places:
 
-- Drafts live in the wiki at `wiki/records/blog/<slug>/zh.md` and `en.md` (frontmatter `title`, `slug`, `lang`, `date`, `tags`). The `blog_draft` board tool writes a file to Notion as an unpublished draft, replacing the page's content. It never publishes, refuses published posts, and refuses pages edited in Notion since its last save unless Eric says which version wins.
+- Drafts live in the wiki at `wiki/records/blog/<slug>/zh.md` and `en.md` (frontmatter `title`, `slug`, `lang`, `date`, `tags`, and `genre` for Chinese; `blog_read` does not bring `genre` back, so add it again after a pull). The `blog_draft` board tool writes a file to Notion as an unpublished draft, replacing the page's content. It never publishes, refuses published posts, and refuses pages edited in Notion since its last save unless Eric says which version wins.
 - It cannot run scripts, but `blog_draft` runs `scripts/check_style.py` for it and returns the findings. Diagrams, masking and framing screenshots, `check:content`, and reading code repos go to admin through `admin_request`.
 - The de-AI-tone pass is done by reading the rules, without the detector script. The brief locks and the adversarial edit (hard rules 14, 15) apply in full; ask Eric the lock questions in the thread and end the turn.
 - Eric's feedback goes into `wiki/records/Blog Writing Feedback.md`. Feedback that recurs is brought to admin to fold into this skill: the persona cannot write the skill (the skills mount is read-only), so admin maintains it.
@@ -58,7 +58,9 @@ Terminal sessions (admin, `#projects`) follow the full workflow below when Eric 
 ## Workflow
 
 1. **Gather sources.** For a project, read its README/CLAUDE.md, architecture and status docs, design specs, feedback log, and `git log`. Note what is shipped, paused, and planned. For Eric's background, use the LLM Wiki (personal-context-sync).
-2. **Lock the brief (hard rule 14).** Fill the four locks from the sources first; ask Eric only for what is still empty, in one message of at most five short questions, and stop until he answers. Then pick the structure that serves the claim. Default structure for a project post:
+2. **Lock the brief (hard rule 14).** Fill the four locks from the sources first; ask Eric only for what is still empty, in one message of at most five short questions, and stop until he answers. Then pick the structure that serves the claim and name it in the frontmatter: `genre: experience`, `project` or `other` (`check_style.py` requires it on Chinese posts).
+   **Experience report (`genre: experience`), the default for a post about practice and trade-offs (Eric, 2026-12-22, FB-162).** Write the reasoning chain in `chain.md` before the draft, then: opening with the current conclusion and the main line, the ways tried in order (why, what was done, what it solved, what it left), the causes, a pros and cons table, and a view of which scenario suits which way. Format, drafting order and the independent review are in `references/experience-report.md`; the script refuses the draft while the chain has gaps.
+   **Project post (`genre: project`):**
    - 开头：what it is, timeline (dates, commit count).
    - 想解决的问题 + design goals.
    - 整体架构 (diagram) + 关键选择, each with its reason.
@@ -81,6 +83,7 @@ Terminal sessions (admin, `#projects`) follow the full workflow below when Eric 
 
 - Sales tone: "最看重", "花时间最多" are fine as facts; "重磅", "颠覆", "强大" are not.
 - Colloquial shortcuts that read as hype even when accurate (它很脆 → CLI 升级或重启后权限会失效).
+- An experience report whose steps could be reordered: the problem that led from one to the next is missing.
 - Listing features without the loop that shows them working.
 - Mixing Chinese into diagrams or code blocks, or drawing diagrams that only work for one language.
 - Writing the English version before Eric calls the Chinese final, or leaving it undone after he does.
