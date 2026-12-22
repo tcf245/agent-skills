@@ -10,7 +10,7 @@ Two gates added on 2026-12-09 (agent-crew FB-132). They come from Addy Osmani's 
 Put this in the writer's brief before drafting, and run it as a check on every revision and after the de-AI-tone rewrite (the de-AI-tone detector does not catch these):
 
 1. **Calm and even.** Does any sentence show off, praise the author, or lecture the reader ("here is how I did it", "you should")? Does the conclusion leave room for discussion?
-2. **No strong or personified wording.** Search for vivid, personified or street-slang phrases and replace them with plain terms. Flagged examples: 「上下文不脏」→「上下文保持专注」, 「有人唱黑脸」→「对抗性检查验证」; also 「外包短工」「扛住」「定死」「白烧」「挑刺」.
+2. **No strong or personified wording.** `scripts/check_style.py` catches the phrases flagged so far; read for new ones it does not know, replace them with plain terms, and add them to its `RULES`. Flagged examples: 「上下文不脏」→「上下文保持专注」, 「有人唱黑脸」→「对抗性检查验证」; also 「外包短工」「扛住」「定死」「白烧」「挑刺」.
 3. **Concise.** Can two sentences become one? Is a modifier there only to add emotion? Cut it.
 
 Report the result as a line in the de-AI-tone report: "tone: calm, N phrases replaced (list)".

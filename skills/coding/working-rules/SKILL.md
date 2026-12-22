@@ -25,6 +25,12 @@ When the same mistake happens a second time (or once, if it is hard to undo), fi
 2. **A check**: a test, a lint rule, or a hook such as `agent-crew/scripts/hard_rules.py`.
 3. **Prose**: a line in CLAUDE.md, AGENTS.md or a skill. Keep prose for things that need judgment.
 
+**Anything countable starts at layer 2, the first time** (Eric, 2026-12-22, agent-crew FB-160: checks by script have
+proved more reliable than rules in text). When you write or change a rule or an acceptance standard, ask whether a
+script could decide it (a banned word, a count, a format, a required field). If so, write the check and put it where the
+work passes through (the tool, a hook, CI), not in a step someone has to remember. Calibrate it on real good and bad
+samples; a pattern that also hits approved work only warns. The prose then names the check instead of repeating the list.
+
 **Record it as a lesson in the same change.** Once a mistake or an incident is seen a second time, add a row to the
 project's lessons table (agent-crew: `docs/LESSONS.md`; another project: its own lessons file if it keeps one,
 otherwise say so in the reply): the error class, the rule, what enforces it, which layer, and the feedback numbers.
