@@ -85,3 +85,71 @@ def test_exit_code(tmp_path, capsys):
     assert check_style.main([str(good)]) == 0
     assert check_style.main([str(good), str(bad)]) == 1
     assert "L1 [error] colloquial" in capsys.readouterr().out
+
+
+CHAIN = """main line: 试过两种做法之后，现在倾向于分开会话。
+
+## Step: 切换模型
+- why: 想节省额度
+- did: 规划和执行用不同的模型
+- solved: 简单步骤的单价更低
+- left: 切换后要重读上下文
+- source: 2026-12-19 的 brief
+
+## Step: 子代理
+- why: 不想在一个会话里切换
+- did: 主 agent 分派任务
+- solved: 原始日志不进主会话
+- left: 产出接近初版
+- source: 「做的很浅」
+
+## Cause: 上下文
+- phenomenon: 主 agent 变糊涂
+- mechanism: 每次往返都留下中间信息
+- evidence: https://example.com/context
+- type: cited
+- against: 新模型可以不拆会话
+"""
+
+
+def post(tmp_path, front: str, chain: str | None = None) -> list[str]:
+    draft = tmp_path / "zh.md"
+    draft.write_text(f"---\ntitle: x\nslug: a-b-c\n{front}\n---\n正文。", encoding="utf-8")
+    if chain is not None:
+        (tmp_path / "chain.md").write_text(chain, encoding="utf-8")
+    return [f"{f.rule}:{f.text}" for f in check_style.check_genre(draft)]
+
+
+def test_a_chinese_post_must_name_its_genre(tmp_path):
+    assert post(tmp_path, "lang: zh") == ["genre:(missing)"]
+    assert post(tmp_path, "lang: zh\ngenre: story") == ["genre:story"]
+    assert post(tmp_path, "lang: zh\ngenre: project") == []
+    assert post(tmp_path, "lang: en") == []
+
+
+def test_an_experience_report_needs_a_complete_chain(tmp_path):
+    assert post(tmp_path, "lang: zh\ngenre: experience") == ["chain:chain.md (missing)"]
+    assert post(tmp_path, "lang: zh\ngenre: experience", CHAIN) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "missing"),
+    [
+        ("- left: 产出接近初版", "- left: 待补", "子代理 / left"),
+        ("- source: 「做的很浅」", "- source: 印象里", "子代理 / source"),
+        ("- source: 「做的很浅」", "", "子代理 / source"),
+        ("- type: cited", "- type: 听说", "上下文 / type"),
+        ("- against: 新模型可以不拆会话", "", "against"),
+        ("## Cause: 上下文", "## 其他", "## Cause:"),
+        ("main line: 试过两种做法之后，现在倾向于分开会话。", "", "main line"),
+    ],
+)
+def test_a_gap_in_the_chain_is_an_error(old, new, missing):
+    assert old in CHAIN
+    assert [f.text for f in check_style.check_chain(CHAIN.replace(old, new))] == [missing]
+
+
+def test_a_chain_gap_fails_the_run(tmp_path, capsys):
+    post(tmp_path, "lang: zh\ngenre: experience", CHAIN.replace("- left: 产出接近初版", "- left: TBD"))
+    assert check_style.main([str(tmp_path / "zh.md")]) == 1
+    assert capsys.readouterr().out.splitlines()[0].endswith("1 errors, 0 warnings")
