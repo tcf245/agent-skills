@@ -12,6 +12,9 @@ import unittest
 from pathlib import Path
 
 TRIO = Path(__file__).resolve().parent / "trio.py"
+sys.path.insert(0, str(TRIO.parent))
+
+import trio  # noqa: E402
 
 
 def run_trio(*args: str, input_text: str | None = None, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -46,6 +49,90 @@ class TestTrio(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
         return p
+
+    def make_findings(
+        self,
+        round_num: int,
+        findings: list[dict] | None = None,
+        deferred: list[dict] | None = None,
+        task_dir: Path | None = None,
+    ) -> str:
+        tdir = task_dir or self.task
+        rel = f"reports/findings-r{round_num}.json"
+        payload: dict = {
+            "findings": findings
+            if findings is not None
+            else [
+                {
+                    "id": "F1",
+                    "class": "accept-failure",
+                    "status": "open",
+                    "summary": f"accept.sh failed in round {round_num}",
+                    "instances": [{"file": "app.py", "line": 1}],
+                    "evidence": f"logs/accept-r{round_num}.log",
+                }
+            ]
+        }
+        if deferred is not None:
+            payload["deferred"] = deferred
+        p = tdir / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        return rel
+
+    def init_git_repo(self, name: str = "repo", initial_files: dict[str, str] | None = None) -> Path:
+        repo = self.root / name
+        repo.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init"], cwd=str(repo), check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
+        subprocess.run(["git", "config", "user.name", "Tester"], cwd=str(repo), check=True)
+        files = initial_files if initial_files is not None else {"app.py": "line1\nline2\nline3\n"}
+        for rel, content in files.items():
+            fp = repo / rel
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(content, encoding="utf-8")
+        if files:
+            subprocess.run(["git", "add", "-A"], cwd=str(repo), check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=str(repo), check=True, stdout=subprocess.PIPE)
+        return repo
+
+    def send_impl_ready(self, round_num: int, max_rounds: int = 3, cwd: Path | None = None, task_dir: Path | None = None) -> subprocess.CompletedProcess[str]:
+        tdir = task_dir or self.task
+        (tdir / "logs").mkdir(parents=True, exist_ok=True)
+        (tdir / "logs" / "work.log").write_text("ok\n", encoding="utf-8")
+        (tdir / "logs" / f"deslop-r{round_num}.md").write_text("# clean\n", encoding="utf-8")
+        note = (
+            f"[impl -> verify] Status: READY (Round {round_num}/{max_rounds})\n"
+            "Principle: Minimal Diff - scoped round change\n"
+            f"Conclusion: Round {round_num} implementation ready\n"
+            "Pointers: logs/work.log\n"
+            f"Deslop: logs/deslop-r{round_num}.md\n"
+            "Next: Verify changes\n"
+        )
+        return run_trio("handoff", str(tdir), "-", input_text=note, cwd=cwd or self.root)
+
+    def send_verify_fail(
+        self,
+        round_num: int,
+        findings_rel: str,
+        max_rounds: int = 3,
+        cwd: Path | None = None,
+        task_dir: Path | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        tdir = task_dir or self.task
+        (tdir / "reports").mkdir(parents=True, exist_ok=True)
+        (tdir / "reports" / "fail.md").write_text("fail\n", encoding="utf-8")
+        acc = run_trio("accept", str(tdir), cwd=cwd or self.root)
+        self.assertEqual(acc.returncode, 1, msg=acc.stderr)
+        note = (
+            f"[verify -> impl] Status: FAIL (Round {round_num}/{max_rounds})\n"
+            "Principle: Prove It Works - accept.sh failed\n"
+            f"Conclusion: Failure in round {round_num}\n"
+            "Pointers: reports/fail.md\n"
+            f"Findings: {findings_rel}\n"
+            "Next: Fix findings\n"
+        )
+        return run_trio("handoff", str(tdir), "-", input_text=note, cwd=cwd or self.root)
 
     def test_init_defaults_and_own(self) -> None:
         self.init_default("--own", "impl=src/**", "--own", "env=infra/*")
@@ -216,11 +303,13 @@ class TestTrio(unittest.TestCase):
         for r in (1, 2):
             acc = run_trio("accept", str(self.task), cwd=self.root)
             self.assertEqual(acc.returncode, 1)
+            frel = self.make_findings(r)
             note = (
                 f"[verify -> impl] Status: FAIL (Round {r}/3)\n"
                 "Principle: Prove It Works - accept.sh exited non-zero\n"
                 f"Conclusion: Failure {r}\n"
                 "Pointers: reports/fail.md\n"
+                f"Findings: {frel}\n"
                 "Next: Fix issue\n"
             )
             res = run_trio("handoff", str(self.task), "-", input_text=note, cwd=self.root)
@@ -230,11 +319,13 @@ class TestTrio(unittest.TestCase):
 
         acc3 = run_trio("accept", str(self.task), cwd=self.root)
         self.assertEqual(acc3.returncode, 1)
+        frel3 = self.make_findings(3)
         note3 = (
             "[verify -> impl] Status: FAIL (Round 3/3)\n"
             "Principle: Prove It Works - accept.sh still failing\n"
             "Conclusion: Failure 3\n"
             "Pointers: reports/fail.md\n"
+            f"Findings: {frel3}\n"
             "Next: Fix issue\n"
         )
         res3 = run_trio("handoff", str(self.task), "-", input_text=note3, cwd=self.root)
@@ -518,11 +609,13 @@ class TestTrio(unittest.TestCase):
         self.assertEqual(r_no_acc.returncode, 2)
         self.assertIn("trio.py accept", r_no_acc.stderr)
 
+        frel = self.make_findings(1)
         fail = (
             "[verify -> impl] Status: FAIL (Round 1/3)\n"
             "Principle: Prove It Works - accept failed\n"
             "Conclusion: Failed\n"
             "Pointers: reports/v.md\n"
+            f"Findings: {frel}\n"
             "Next: Fix\n"
         )
         r_fail_no_acc = run_trio("handoff", str(self.task), "-", input_text=fail, cwd=self.root)
@@ -538,11 +631,13 @@ class TestTrio(unittest.TestCase):
         self.make_artifact("reports/fail.md")
         for r in (1, 2):
             self.assertEqual(run_trio("accept", str(self.task), cwd=self.root).returncode, 1)
+            frel = self.make_findings(r)
             fail = (
                 f"[verify -> impl] Status: FAIL (Round {r}/3)\n"
                 "Principle: Prove It Works - accept.sh failed\n"
                 f"Conclusion: Fail {r}\n"
                 "Pointers: reports/fail.md\n"
+                f"Findings: {frel}\n"
                 "Next: Retry\n"
             )
             res = run_trio("handoff", str(self.task), "-", input_text=fail, cwd=self.root)
@@ -574,6 +669,481 @@ class TestTrio(unittest.TestCase):
         )
         r_ok = run_trio("handoff", str(self.task), "-", input_text=with_prem, cwd=self.root)
         self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+
+    def test_snapshot_preserves_index_includes_uncommitted_untracked_and_excludes_task_dir(self) -> None:
+        repo = self.init_git_repo(initial_files={"app.py": "a = 1\n", "staged.py": "s = 1\n"})
+        inner_task = repo / ".trio-task"
+        res_init = run_trio("init", str(inner_task), "--goal", "Convergent check", cwd=repo)
+        self.assertEqual(res_init.returncode, 0, msg=res_init.stderr)
+
+        # Stage staged.py in the real index, modify app.py unstaged, add untracked new.py
+        (repo / "staged.py").write_text("s = 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "staged.py"], cwd=str(repo), check=True)
+        (repo / "app.py").write_text("a = 2\n", encoding="utf-8")
+        (repo / "new.py").write_text("n = 1\n", encoding="utf-8")
+
+        cached_before = subprocess.run(
+            ["git", "diff", "--cached"], cwd=str(repo), check=True, stdout=subprocess.PIPE, text=True
+        ).stdout
+        status_before = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=str(repo), check=True, stdout=subprocess.PIPE, text=True
+        ).stdout
+
+        r_ready = self.send_impl_ready(1, cwd=repo, task_dir=inner_task)
+        self.assertEqual(r_ready.returncode, 0, msg=r_ready.stderr)
+
+        state = json.loads((inner_task / "state.json").read_text(encoding="utf-8"))
+        snap = state["snapshots"]["0:1"]
+        self.assertIsInstance(snap, str)
+        self.assertEqual(len(snap), 40)
+
+        # Real index and worktree status must be completely untouched
+        cached_after = subprocess.run(
+            ["git", "diff", "--cached"], cwd=str(repo), check=True, stdout=subprocess.PIPE, text=True
+        ).stdout
+        status_after = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=str(repo), check=True, stdout=subprocess.PIPE, text=True
+        ).stdout
+        self.assertEqual(cached_after, cached_before)
+        self.assertEqual(status_after, status_before)
+
+        # Scope in round 1 includes uncommitted, staged, and untracked files, but excludes task_dir
+        sc = run_trio("scope", str(inner_task), cwd=repo)
+        self.assertEqual(sc.returncode, 0, msg=sc.stderr)
+        self.assertIn("whole change in scope", sc.stdout)
+        changed_section = sc.stdout.split("changed files", 1)[1]
+        self.assertIn("app.py", changed_section)
+        self.assertIn("staged.py", changed_section)
+        self.assertIn("new.py", changed_section)
+        self.assertNotIn(".trio-task", changed_section)
+        diff_file = inner_task / "logs/scope-r1.diff"
+        self.assertTrue(diff_file.is_file())
+        diff_text = diff_file.read_text(encoding="utf-8")
+        self.assertIn("new.py", diff_text)
+        self.assertNotIn(".trio-task", diff_text)
+
+    def test_scope_round2_incremental_and_resume_epoch_isolation(self) -> None:
+        repo = self.init_git_repo(initial_files={"a.py": "a = 1\n", "b.py": "b = 1\n"})
+        self.init_default("--max-rounds", "3")
+
+        (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(1, cwd=repo).returncode, 0)
+        sc1 = run_trio("scope", str(self.task), cwd=repo)
+        self.assertEqual(sc1.returncode, 0, msg=sc1.stderr)
+        self.assertIn("a.py", sc1.stdout)
+        self.assertNotIn("b.py", sc1.stdout)
+
+        f1 = self.make_findings(1, [{"id": "F1", "class": "bad-a", "status": "open", "summary": "a wrong", "instances": [{"file": "a.py", "line": 1}], "evidence": "logs/accept-r1.log"}])
+        self.assertEqual(self.send_verify_fail(1, f1, cwd=repo).returncode, 0)
+
+        # Round 2 touches only b.py
+        (repo / "b.py").write_text("b = 2\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(2, cwd=repo).returncode, 0)
+        sc2 = run_trio("scope", str(self.task), cwd=repo)
+        self.assertEqual(sc2.returncode, 0, msg=sc2.stderr)
+        self.assertIn("incremental diff from round 1", sc2.stdout)
+        self.assertIn("b.py", sc2.stdout)
+        self.assertNotIn("a.py", sc2.stdout)
+
+        # Block and resume -> epoch 1, round 1 must not use epoch 0 snapshot as base
+        blk = (
+            "[impl -> human] Status: BLOCKED (Round 2/3)\n"
+            "Conclusion: Need decision\n"
+            "Pointers: logs/work.log\n"
+            "Next: Decide\n"
+        )
+        self.assertEqual(run_trio("handoff", str(self.task), "-", input_text=blk, cwd=repo).returncode, 3)
+        self.assertEqual(run_trio("resume", str(self.task), "--note", "New epoch", cwd=repo).returncode, 0)
+
+        self.assertEqual(self.send_impl_ready(1, cwd=repo).returncode, 0)
+        state = self.read_state()
+        self.assertIn("0:1", state["snapshots"])
+        self.assertIn("1:1", state["snapshots"])
+
+        sc_new = run_trio("scope", str(self.task), cwd=repo)
+        self.assertEqual(sc_new.returncode, 0, msg=sc_new.stderr)
+        self.assertIn("whole change in scope", sc_new.stdout)
+        # Whole change from HEAD includes both a.py and b.py (not diff against old epoch)
+        self.assertIn("a.py", sc_new.stdout)
+        self.assertIn("b.py", sc_new.stdout)
+
+    def test_scope_round1_covers_work_committed_before_ready(self) -> None:
+        repo = self.init_git_repo(initial_files={"a.py": "a = 1\n"})
+        self.assertEqual(
+            run_trio("init", str(self.task), "--goal", "G", "--roles", "impl,verify", cwd=repo).returncode, 0
+        )
+        (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+        subprocess.run(["git", "commit", "-qam", "work"], cwd=repo, check=True)
+        self.assertEqual(self.send_impl_ready(1, cwd=repo).returncode, 0)
+        sc = run_trio("scope", str(self.task), cwd=repo)
+        self.assertEqual(sc.returncode, 0, msg=sc.stderr)
+        self.assertIn("a.py", sc.stdout)
+
+    def test_added_line_that_looks_like_a_file_header_keeps_its_file(self) -> None:
+        repo = self.init_git_repo(initial_files={"a.txt": "one\n"})
+        base = trio.git_head_tree(repo)
+        (repo / "a.txt").write_text("one\n++ b/other.txt\n" + "x\n" * 3, encoding="utf-8")
+        subprocess.run(["git", "commit", "-qam", "w"], cwd=repo, check=True)
+        # `git diff -U0` prints the second line as `+++ b/other.txt`
+        info, err = trio.compute_tree_diff(repo, base, trio.git_head_tree(repo))
+        self.assertIsNone(err)
+        self.assertEqual(info["hunks"], {"a.txt": [(2, 5)]})
+
+    def test_findings_schema_validation_and_chinese_alias(self) -> None:
+        self.init_default()
+        self.make_artifact("reports/fail.md")
+        self.assertEqual(run_trio("accept", str(self.task), cwd=self.root).returncode, 1)
+
+        # Missing Findings field rejected
+        no_findings = (
+            "[verify -> impl] Status: FAIL (Round 1/3)\n"
+            "Principle: Prove It Works - accept failed\n"
+            "Conclusion: Failed\n"
+            "Pointers: reports/fail.md\n"
+            "Next: Fix\n"
+        )
+        r_miss = run_trio("handoff", str(self.task), "-", input_text=no_findings, cwd=self.root)
+        self.assertEqual(r_miss.returncode, 2)
+        self.assertIn("Findings", r_miss.stderr)
+
+        # Reject bad cases: zero open, duplicate ids, non-kebab class, empty instances, line 0
+        bad_payloads = [
+            [{"id": "F1", "class": "bad-val", "status": "fixed", "summary": "x", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"}],
+            [
+                {"id": "F1", "class": "bad-a", "status": "open", "summary": "x", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"},
+                {"id": "F1", "class": "bad-b", "status": "open", "summary": "y", "instances": [{"file": "b.py", "line": 1}], "evidence": "e"},
+            ],
+            [{"id": "F1", "class": "BadClass", "status": "open", "summary": "x", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"}],
+            [{"id": "F1", "class": "bad-val", "status": "open", "summary": "x", "instances": [], "evidence": "e"}],
+            [{"id": "F1", "class": "bad-val", "status": "open", "summary": "x", "instances": [{"file": "a.py", "line": 0}], "evidence": "e"}],
+        ]
+        for payload in bad_payloads:
+            frel = self.make_findings(1, payload)
+            note = no_findings + f"Findings: {frel}\n"
+            res = run_trio("handoff", str(self.task), "-", input_text=note, cwd=self.root)
+            self.assertEqual(res.returncode, 2, msg=f"expected reject for {payload}")
+
+        # Allow valid findings with Chinese label alias and deferred list
+        frel_ok = self.make_findings(
+            1,
+            [{"id": "F1", "class": "missing-check", "status": "open", "summary": "Missing check", "instances": [{"file": "a.py", "line": 3}], "evidence": "logs/accept-r1.log"}],
+            deferred=[{"file": "old.py", "summary": "pre-existing cleanup"}],
+        )
+        zh_fail = (
+            "[verify -> impl] 状态：FAIL（Round 1/3）\n"
+            "原则：Prove It Works - 验收失败\n"
+            "结论：存在未通过项\n"
+            "产物/指针：reports/fail.md\n"
+            f"问题清单：{frel_ok}\n"
+            "下一步请求：修复 F1\n"
+        )
+        r_zh = run_trio("handoff", str(self.task), "-", input_text=zh_fail, cwd=self.root)
+        self.assertEqual(r_zh.returncode, 0, msg=r_zh.stderr)
+
+    def test_findings_one_open_per_class(self) -> None:
+        self.init_default()
+        self.make_artifact("reports/fail.md")
+        self.assertEqual(run_trio("accept", str(self.task), cwd=self.root).returncode, 1)
+
+        dup_class = self.make_findings(
+            1,
+            [
+                {"id": "F1", "class": "null-deref", "status": "open", "summary": "a", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "null-deref", "status": "open", "summary": "b", "instances": [{"file": "b.py", "line": 2}], "evidence": "e"},
+            ],
+        )
+        res_bad = self.send_verify_fail(1, dup_class)
+        self.assertEqual(res_bad.returncode, 2)
+        self.assertIn("merge the instances into one finding", res_bad.stderr)
+
+        merged = self.make_findings(
+            1,
+            [
+                {
+                    "id": "F1",
+                    "class": "null-deref",
+                    "status": "open",
+                    "summary": "null deref in a and b",
+                    "instances": [{"file": "a.py", "line": 1}, {"file": "b.py", "line": 2}],
+                    "evidence": "e",
+                },
+                {"id": "F2", "class": "null-deref", "status": "wontfix", "summary": "archived", "instances": [{"file": "c.py", "line": 3}], "evidence": "e"},
+            ],
+        )
+        res_ok = self.send_verify_fail(1, merged)
+        self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
+
+    def test_findings_round2_carry_forward(self) -> None:
+        repo = self.init_git_repo(initial_files={"a.py": "a = 1\n", "b.py": "b = 1\n"})
+        self.init_default()
+        (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(1, cwd=repo).returncode, 0)
+
+        f1 = self.make_findings(
+            1,
+            [
+                {"id": "F1", "class": "err-a", "status": "open", "summary": "a", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "err-b", "status": "open", "summary": "b", "instances": [{"file": "b.py", "line": 1}], "evidence": "e"},
+            ],
+        )
+        self.assertEqual(self.send_verify_fail(1, f1, cwd=repo).returncode, 0)
+
+        (repo / "b.py").write_text("b = 2\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(2, cwd=repo).returncode, 0)
+
+        # Dropping F2 silently is rejected
+        f2_drop = self.make_findings(
+            2,
+            [{"id": "F1", "class": "err-a", "status": "open", "summary": "a", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"}],
+        )
+        res_drop = self.send_verify_fail(2, f2_drop, cwd=repo)
+        self.assertEqual(res_drop.returncode, 2)
+        self.assertIn("F2", res_drop.stderr)
+
+        # Carrying both F1 and F2 forward passes
+        f2_ok = self.make_findings(
+            2,
+            [
+                {"id": "F1", "class": "err-a", "status": "open", "summary": "a", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "err-b", "status": "fixed", "summary": "b fixed", "instances": [{"file": "b.py", "line": 1}], "evidence": "e"},
+            ],
+        )
+        res_ok = self.send_verify_fail(2, f2_ok, cwd=repo)
+        self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
+
+    def test_findings_closed_reraise_rejected_unless_file_touched(self) -> None:
+        repo = self.init_git_repo(initial_files={"a.py": "a = 1\n", "b.py": "b = 1\n"})
+        self.init_default("--max-rounds", "5")
+
+        # Round 1: touch a.py and b.py; mark F1 wontfix, F2 open
+        (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+        (repo / "b.py").write_text("b = 2\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(1, max_rounds=5, cwd=repo).returncode, 0)
+        f1 = self.make_findings(
+            1,
+            [
+                {"id": "F1", "class": "style-a", "status": "wontfix", "summary": "a", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "bug-b", "status": "open", "summary": "b", "instances": [{"file": "b.py", "line": 1}], "evidence": "e"},
+            ],
+        )
+        self.assertEqual(self.send_verify_fail(1, f1, max_rounds=5, cwd=repo).returncode, 0)
+
+        # Round 2: touch only b.py -> reopening F1 or new id with same class on a.py must be rejected
+        (repo / "b.py").write_text("b = 3\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(2, max_rounds=5, cwd=repo).returncode, 0)
+
+        reopen_same_id = self.make_findings(
+            2,
+            [
+                {"id": "F1", "class": "style-a", "status": "open", "summary": "reopen a", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "bug-b", "status": "open", "summary": "b", "instances": [{"file": "b.py", "line": 1}], "evidence": "e"},
+            ],
+        )
+        r_reopen = self.send_verify_fail(2, reopen_same_id, max_rounds=5, cwd=repo)
+        self.assertEqual(r_reopen.returncode, 2)
+        self.assertIn("F1", r_reopen.stderr)
+
+        reopen_new_id = self.make_findings(
+            2,
+            [
+                {"id": "F1", "class": "style-a", "status": "wontfix", "summary": "a", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "bug-b", "status": "open", "summary": "b", "instances": [{"file": "b.py", "line": 1}], "evidence": "e"},
+                {"id": "F3", "class": "style-a", "status": "open", "summary": "new id same class on a", "instances": [{"file": "a.py", "line": 1}, {"file": "b.py", "line": 1}], "evidence": "e"},
+            ],
+        )
+        r_new_id = self.send_verify_fail(2, reopen_new_id, max_rounds=5, cwd=repo)
+        self.assertEqual(r_new_id.returncode, 2)
+        self.assertIn("re-raises closed", r_new_id.stderr)
+
+        # Keep F1 wontfix and F2 open -> succeeds, advancing to round 3
+        f2_ok = self.make_findings(
+            2,
+            [
+                {"id": "F1", "class": "style-a", "status": "wontfix", "summary": "a", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "bug-b", "status": "open", "summary": "b", "instances": [{"file": "b.py", "line": 1}], "evidence": "e"},
+            ],
+        )
+        self.assertEqual(self.send_verify_fail(2, f2_ok, max_rounds=5, cwd=repo).returncode, 0)
+
+        # Round 3: touch a.py -> reopening F1 is now allowed!
+        (repo / "a.py").write_text("a = 3\n", encoding="utf-8")
+        self.make_artifact("reports/premises-r3.md", "- Assumed b.py fix was enough: refuted by accept log\n")
+        self.make_artifact("logs/deslop-r3.md", "# clean\n")
+        r3_note = (
+            "[impl -> verify] Status: READY (Round 3/5)\n"
+            "Principle: Attack the Premise - premise refuted by logs\n"
+            "Conclusion: Touched a.py\n"
+            "Pointers: reports/premises-r3.md\n"
+            "Deslop: logs/deslop-r3.md\n"
+            "Premises: reports/premises-r3.md\n"
+            "Next: Verify\n"
+        )
+        self.assertEqual(run_trio("handoff", str(self.task), "-", input_text=r3_note, cwd=repo).returncode, 0)
+
+        f3_reopen_ok = self.make_findings(
+            3,
+            [
+                {"id": "F1", "class": "style-a", "status": "open", "summary": "a regressed", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "bug-b", "status": "fixed", "summary": "b fixed", "instances": [{"file": "b.py", "line": 1}], "evidence": "e"},
+            ],
+        )
+        r3_ok = self.send_verify_fail(3, f3_reopen_ok, max_rounds=5, cwd=repo)
+        self.assertEqual(r3_ok.returncode, 0, msg=r3_ok.stderr)
+
+    def test_findings_round2_new_finding_hunk_window_and_blocks_goal(self) -> None:
+        initial_app = "\n".join(f"line_{i} = {i}" for i in range(1, 21)) + "\n"
+        repo = self.init_git_repo(initial_files={"app.py": initial_app, "other.py": "x = 1\n"})
+        self.init_default("--max-rounds", "4")
+        (self.task / "goal.md").write_text(
+            "# Goal\n\nShip feature safely.\n\n"
+            "## Done when\n\n"
+            "- [ ] All endpoints validate auth tokens   before returning data\n",
+            encoding="utf-8",
+        )
+
+        # Round 1
+        lines = initial_app.splitlines()
+        lines[0] = "line_1 = 99"
+        (repo / "app.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(1, max_rounds=4, cwd=repo).returncode, 0)
+        f1 = self.make_findings(
+            1,
+            [{"id": "F1", "class": "init-err", "status": "open", "summary": "line 1", "instances": [{"file": "app.py", "line": 1}], "evidence": "e"}],
+        )
+        self.assertEqual(self.send_verify_fail(1, f1, max_rounds=4, cwd=repo).returncode, 0)
+
+        # Round 2: modify ONLY line 10 of app.py
+        lines[9] = "line_10 = 100"
+        (repo / "app.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(2, max_rounds=4, cwd=repo).returncode, 0)
+
+        # New finding on unchanged file -> rejected with deferred hint
+        f2_other = self.make_findings(
+            2,
+            [
+                {"id": "F1", "class": "init-err", "status": "fixed", "summary": "fixed", "instances": [{"file": "app.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "old-issue", "status": "open", "summary": "other file", "instances": [{"file": "other.py", "line": 1}], "evidence": "e"},
+            ],
+        )
+        r_other = self.send_verify_fail(2, f2_other, max_rounds=4, cwd=repo)
+        self.assertEqual(r_other.returncode, 2)
+        self.assertIn("deferred", r_other.stderr)
+
+        # New finding on changed file but >3 lines away (line 14 vs hunk line 10) -> rejected
+        f2_far = self.make_findings(
+            2,
+            [
+                {"id": "F1", "class": "init-err", "status": "fixed", "summary": "fixed", "instances": [{"file": "app.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "far-line", "status": "open", "summary": "line 14", "instances": [{"file": "app.py", "line": 14}], "evidence": "e"},
+            ],
+        )
+        r_far = self.send_verify_fail(2, f2_far, max_rounds=4, cwd=repo)
+        self.assertEqual(r_far.returncode, 2)
+        self.assertIn("deferred", r_far.stderr)
+
+        # Bogus blocks_goal not in goal.md Done when -> rejected
+        f2_bad_bg = self.make_findings(
+            2,
+            [
+                {"id": "F1", "class": "init-err", "status": "fixed", "summary": "fixed", "instances": [{"file": "app.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "old-issue", "status": "open", "summary": "other", "instances": [{"file": "other.py", "line": 1}], "evidence": "e", "blocks_goal": "Not in done when"},
+            ],
+        )
+        r_bad_bg = self.send_verify_fail(2, f2_bad_bg, max_rounds=4, cwd=repo)
+        self.assertEqual(r_bad_bg.returncode, 2)
+        self.assertIn("deferred", r_bad_bg.stderr)
+
+        # Valid: F2 within 3 lines of hunk (line 13) AND F3 outside diff with verbatim whitespace-normalised blocks_goal
+        f2_ok = self.make_findings(
+            2,
+            [
+                {"id": "F1", "class": "init-err", "status": "fixed", "summary": "fixed", "instances": [{"file": "app.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "near-line", "status": "open", "summary": "within 3 lines", "instances": [{"file": "app.py", "line": 13}], "evidence": "e"},
+                {
+                    "id": "F3",
+                    "class": "auth-gap",
+                    "status": "open",
+                    "summary": "missing token check",
+                    "instances": [{"file": "other.py", "line": 1}],
+                    "evidence": "e",
+                    "blocks_goal": "All endpoints validate auth tokens before returning data",
+                },
+            ],
+        )
+        r_ok = self.send_verify_fail(2, f2_ok, max_rounds=4, cwd=repo)
+        self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+
+    def test_findings_deleted_and_renamed_files(self) -> None:
+        repo = self.init_git_repo(initial_files={"old.py": "x = 1\ny = 2\n", "drop.py": "d = 1\n"})
+        self.init_default()
+        (repo / "old.py").write_text("x = 2\ny = 2\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(1, cwd=repo).returncode, 0)
+        f1 = self.make_findings(
+            1,
+            [{"id": "F1", "class": "init-err", "status": "open", "summary": "x", "instances": [{"file": "old.py", "line": 1}], "evidence": "e"}],
+        )
+        self.assertEqual(self.send_verify_fail(1, f1, cwd=repo).returncode, 0)
+
+        # Round 2: rename old.py -> new.py and delete drop.py
+        (repo / "old.py").rename(repo / "new.py")
+        (repo / "drop.py").unlink()
+        self.assertEqual(self.send_impl_ready(2, cwd=repo).returncode, 0)
+
+        sc2 = run_trio("scope", str(self.task), cwd=repo)
+        self.assertEqual(sc2.returncode, 0, msg=sc2.stderr)
+        self.assertIn("new.py", sc2.stdout)
+        self.assertIn("old.py", sc2.stdout)
+        self.assertIn("drop.py", sc2.stdout)
+
+        f2 = self.make_findings(
+            2,
+            [
+                {"id": "F1", "class": "init-err", "status": "fixed", "summary": "moved", "instances": [{"file": "old.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "new-file-err", "status": "open", "summary": "new file", "instances": [{"file": "new.py", "line": 2}], "evidence": "e"},
+                {"id": "F3", "class": "deleted-file", "status": "open", "summary": "drop removed", "instances": [{"file": "drop.py", "line": 1}], "evidence": "e"},
+            ],
+        )
+        r2 = self.send_verify_fail(2, f2, cwd=repo)
+        self.assertEqual(r2.returncode, 0, msg=r2.stderr)
+
+    def test_non_git_directory_skips_diff_checks_with_notice(self) -> None:
+        self.init_default()
+        self.assertEqual(self.send_impl_ready(1, cwd=self.root).returncode, 0)
+        self.assertIsNone(self.read_state()["snapshots"]["0:1"])
+
+        sc = run_trio("scope", str(self.task), cwd=self.root)
+        self.assertEqual(sc.returncode, 0, msg=sc.stderr)
+        self.assertIn("incremental review check is off", sc.stdout)
+
+        f1 = self.make_findings(
+            1,
+            [{"id": "F1", "class": "err-a", "status": "open", "summary": "a", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"}],
+        )
+        self.assertEqual(self.send_verify_fail(1, f1, cwd=self.root).returncode, 0)
+
+        self.assertEqual(self.send_impl_ready(2, cwd=self.root).returncode, 0)
+        self.assertIsNone(self.read_state()["snapshots"]["0:2"])
+
+        # Carry-forward check STILL enforced even outside git
+        f2_missing = self.make_findings(
+            2,
+            [{"id": "F2", "class": "err-b", "status": "open", "summary": "b", "instances": [{"file": "b.py", "line": 1}], "evidence": "e"}],
+        )
+        r_miss = self.send_verify_fail(2, f2_missing, cwd=self.root)
+        self.assertEqual(r_miss.returncode, 2)
+        self.assertIn("F1", r_miss.stderr)
+
+        # New finding on arbitrary file/line allowed with notice when git diff is unavailable
+        f2_ok = self.make_findings(
+            2,
+            [
+                {"id": "F1", "class": "err-a", "status": "fixed", "summary": "a", "instances": [{"file": "a.py", "line": 1}], "evidence": "e"},
+                {"id": "F2", "class": "err-b", "status": "open", "summary": "b", "instances": [{"file": "any.py", "line": 99}], "evidence": "e"},
+            ],
+        )
+        r_ok = self.send_verify_fail(2, f2_ok, cwd=self.root)
+        self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+        self.assertIn("incremental review check is off", r_ok.stdout)
 
 
 if __name__ == "__main__":

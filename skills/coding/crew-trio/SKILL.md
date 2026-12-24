@@ -18,36 +18,24 @@ triggers:
 
 # Crew Trio
 
-Split large dev + verify engineering tasks across ~3 separate agent sessions coordinated through `scripts/trio.py` (relative to this skill directory). Every handoff is validated on disk, raw logs stay out of chat, and only the independent verifier can mark the goal DONE.
+Split large dev + verify tasks across ~3 separate agent sessions coordinated through `scripts/trio.py` (relative to this skill directory). Hard role boundaries prevent write conflicts, raw logs stay out of chat, and only the independent verifier can mark the goal DONE.
 
-## Why
+## Size & Principles
 
-- Single-context orchestrators lose KV cache when switching models.
-- Mixing raw build/CI logs into planning prose degrades reasoning quality.
-- Self-verification suffers from confirmation bias: the implementer thinks its own diff works.
-- Large swarms waste effort on coordination and create write conflicts.
-- A small crew fixes all four with hard boundaries, pointer-only handoffs, and independent acceptance.
+Default: 3 roles (`env`, `impl`, `verify`); small tasks: 2 roles (`impl,verify`). Never 5+ roles (`trio.py` rejects and tells you to split). `trio.py init` creates `roles/<role>.md` with `Own`, `Forbid`, `Artifact`, and `Escalate`.
 
-## Size
+Every non-`BLOCKED` handoff cites one principle (`Principle: <Name> - <one sentence>`):
 
-- Default: 3 roles (`env`, `impl`, `verify`) — e.g., runner/base setup, workflow/feature implementation, and independent audit.
-- Small tasks: 2 roles (e.g., `impl,verify`).
-- Never more than 4 roles (`scripts/trio.py` rejects 5+ and tells you to split the task).
-
-## Principles
-
-Every non-`BLOCKED` handoff cites one principle (`Principle: <Name> - <one sentence>`). This is the single rules index sessions follow:
-
-- **Prove It Works**: Show deterministic evidence from real execution, not claims or code reading.
+- **Prove It Works**: Deterministic evidence from real execution, not claims or code reading.
 - **Minimal Diff**: Change only what the task requires; avoid unrelated refactors or patch piling.
-- **Subtract Before You Add**: Remove dead code, redundant comments, and unneeded layers before adding new ones.
-- **Fix Root Causes**: Diagnose and resolve the underlying defect instead of patching symptoms.
-- **Attack the Premise**: After repeated failures, test shared assumptions with evidence before proposing a new approach.
-- **Pointers Not Logs**: Keep raw output in `logs/` or `reports/` and pass only file paths, SHAs, IDs, or URLs.
+- **Subtract Before You Add**: Remove dead code, redundant comments, and unneeded layers first.
+- **Fix Root Causes**: Resolve the underlying defect instead of patching symptoms.
+- **Attack the Premise**: After repeated failures, test shared assumptions with evidence before a new approach.
+- **Pointers Not Logs**: Keep raw output in `logs/` or `reports/`; pass only paths, SHAs, IDs, or URLs.
 
 ## Start
 
-1. Initialize the task directory and edit `goal.md`'s `## Done when` section into checkable criteria:
+1. Initialize the task directory and edit `goal.md`'s `## Done when` into checkable criteria:
 
 ```bash
 python3 scripts/trio.py init <task-dir> --goal "<one-line outcome>" \
@@ -61,7 +49,7 @@ python3 scripts/trio.py init <task-dir> --goal "<one-line outcome>" \
 Role: env
 Read <task-dir>/goal.md, <task-dir>/roles/env.md, and SKILL.md Principles. Stay inside Own/Forbid.
 Run noisy commands with: python3 <skill-dir>/scripts/trio.py run <task-dir> <name> -- <cmd...>
-When ready or blocked, hand off via: python3 <skill-dir>/scripts/trio.py handoff <task-dir> <file|->
+Hand off via: python3 <skill-dir>/scripts/trio.py handoff <task-dir> <file|->
 Deliver only the one-line pointer printed by trio.py.
 ```
 
@@ -79,28 +67,40 @@ Role: verify
 Fresh session: do NOT read implementer transcripts.
 Read <task-dir>/goal.md, <task-dir>/roles/verify.md, SKILL.md Principles, the incoming handoff, and referenced artifacts.
 First, encode goal.md Done when into <task-dir>/accept.sh before judging any round.
-On READY, read the Deslop report first, then run `trio.py accept <task-dir>` (script decides pass/fail).
-Write your report under <task-dir>/reports/. Submit READY -> human only after a passing accept run this round; else FAIL -> impl.
+On READY: read Deslop, run `trio.py scope <task-dir>` (review whole change in round 1, only logs/scope-r<round>.diff in rounds 2+), then run `trio.py accept <task-dir>`.
+Write your report under <task-dir>/reports/. Submit READY -> human only after a passing accept run this round; on FAIL -> impl attach `Findings: reports/findings-r<round>.json`.
 Use: python3 <skill-dir>/scripts/trio.py handoff <task-dir> <file|->
 ```
 
-## Role cards
+## Rounds that converge
 
-`trio.py init` creates `roles/<role>.md` with four required sections:
+Every accepted non-verifier `READY -> verify` snapshots the working tree via a temp git index (real index untouched; task dir excluded; keyed per resume epoch). Run `python3 scripts/trio.py scope <task-dir>` to write `logs/scope-r<round>.diff`: round 1 reviews the whole change (tree at `init` to snapshot, committed or not); rounds 2+ review only the incremental diff from the previous round's snapshot.
 
-- **Own**: files and responsibilities this role may change (also enforced by `--own ROLE=GLOB`).
-- **Forbid**: actions this role must never take (e.g., `impl` cannot close the goal; `verify` cannot edit code or read `impl` transcripts).
-- **Artifact**: outputs this role produces on disk (`logs/`, diffs/commits, or `reports/`).
-- **Escalate**: conditions requiring an immediate `BLOCKED` handoff to `human`.
+Every verifier `FAIL` must attach `Findings: reports/findings-r<round>.json` (Chinese alias `问题清单`):
+
+```json
+{
+  "findings": [{
+    "id": "F1", "class": "missing-null-check", "status": "open",
+    "summary": "Null input crashes parser", "instances": [{"file": "src/parse.py", "line": 42}],
+    "evidence": "logs/accept-r1.log", "blocks_goal": "optional verbatim Done when criterion"
+  }],
+  "deferred": [{"file": "src/legacy.py", "summary": "pre-existing cleanup outside diff"}]
+}
+```
+
+- **Group by class**: at most one `open` finding per kebab-case `class`; merge multiple locations into `instances`.
+- **Carry forward**: in rounds 2+, every prior-round `id` must reappear with `open`, `fixed`, or `wontfix`.
+- **No re-raising closed findings**: a `fixed`/`wontfix` finding (or a new id with the same `class` and file) may only be `open` again if this round's incremental diff touches one of its instance files.
+- **Increment only**: a new finding in rounds 2+ must have an instance within 3 lines of a changed hunk on the new side. Use `blocks_goal` (verbatim text from `goal.md` `## Done when`) only when a pre-existing defect genuinely blocks the goal; put everything else in `deferred` so it does not hold the goal back.
+- A real defect that a review let through and that caused a rollback or a repeated FB becomes a case in agent-crew's review eval set (`evals/review/`), so reviewer prompt changes are measured against it.
 
 ## Handoff protocol
 
-- Store long output via `python3 scripts/trio.py run <task-dir> <name> -- <cmd...>` (writes `logs/<name>.log`, prints exit code + last 5 lines).
-- Pass only file paths, commit SHAs, CI run IDs, or URLs in `Pointers:`.
-- Every handoff must go through `python3 scripts/trio.py handoff <task-dir> <file|->` (max 15 non-empty lines, max 200 chars/line, <=5 evidence bullets).
-- The receiver reads only the recorded `handoffs/NNN-<from>-<to>-<STATUS>.md` path.
+- Capture noisy output via `python3 scripts/trio.py run <task-dir> <name> -- <cmd...>` (`logs/<name>.log`, exit code + last 5 lines).
+- Validate every handoff via `python3 scripts/trio.py handoff <task-dir> <file|->` (max 15 non-empty lines, max 200 chars/line, <=5 evidence bullets, pointers only). The receiver reads only the recorded `handoffs/NNN-<from>-<to>-<STATUS>.md`.
 
-English example:
+English example (`READY` to verifier; verifier `FAIL` adds `Findings: reports/findings-r<round>.json`):
 
 ```text
 [impl -> verify] Status: READY (Round 1/3)
@@ -115,7 +115,7 @@ Touched: .github/workflows/ci.yml
 Next: Verify workflow against goal.md Done when criteria
 ```
 
-Chinese example (label aliases accepted by `trio.py`):
+Chinese example (label aliases accepted by `trio.py`, including `问题清单` for `Findings`):
 
 ```text
 [impl -> verify] 状态：READY（Round 1/3）
@@ -131,32 +131,19 @@ Chinese example (label aliases accepted by `trio.py`):
 
 ## Independent verifier
 
-- Runs in a fresh session with no implementation context; writes `accept.sh` from `goal.md` `Done when` before judging.
-- On incoming `READY`, reads the `Deslop:` report first, then runs `trio.py accept <task-dir>`.
-- Writes its report under `reports/` and sends `FAIL` back with concrete evidence if anything falls short.
-- Never edits implementation or environment files.
+- Runs in a fresh session without implementer context; encodes `goal.md` `Done when` into `accept.sh` before round 1 and never edits code/env files.
+- On incoming `READY`: reads `Deslop:`, runs `trio.py scope <task-dir>`, runs `trio.py accept <task-dir>`, writes its report under `reports/`, and on `FAIL` attaches `Findings: reports/findings-r<round>.json`.
 
 ## Guardrails
 
-- **Deterministic acceptance**: `trio.py accept <task-dir>` runs `accept.sh` (cwd = invocation dir), logs to `logs/accept-r<round>.log`, and locks its sha256. Any drift requires human `trio.py relock <task-dir> --note "<reason>"`. Verifier `READY -> human` requires a passing locked run this round; `FAIL` requires a run this round.
-- **Deslop gate**: `impl` runs `trio.py deslop <task-dir>` (flags TODOs, bare excepts, empty catches, comment-heavy or patch-piled diffs) and cleans up slop before every `READY` to `verify`, passing `Deslop: logs/deslop-r<round>.md`.
-- **Attack the Premise (soft break at 2 FAILs)**: after 2 FAILs since the last resume, non-verifier non-`BLOCKED` handoffs require `Premises: reports/premises-r<round>.md` (assumptions marked `verified`/`refuted` with evidence) and `Principle: Attack the Premise - <one sentence>`.
-- **Round fuse**: default 3 rounds; exceeding `max_rounds` sets `BLOCKED` (exit 3) with `no convergence after N rounds`.
-- **Ping-pong fuse**: if the same file alternates `A, B, A` in `Touched:`, `trio.py` sets `BLOCKED` (exit 3).
-- **Own boundary**: touching a file outside your `--own` globs is rejected (exit 2) naming the owning role (or `human`). Default verifier own globs: `accept.sh` and `reports/**`.
-- **Immediate `BLOCKED` to `human`**: stop and escalate on permissions, secrets, irreversible actions, spending money, or an ambiguous goal. After `BLOCKED` (or `DONE`), run `trio.py resume <task-dir> --note "<decision>"` only after the human decides.
+- **Deterministic acceptance**: `trio.py accept <task-dir>` logs to `logs/accept-r<round>.log` and locks `accept.sh` sha256 (drift requires human `trio.py relock <task-dir> --note "<reason>"`). `READY -> human` needs a passing locked run this round; `FAIL` needs a run this round.
+- **Convergent review**: `trio.py scope <task-dir>` scopes rounds 2+ to the incremental diff; verifier `FAIL` enforces `Findings: reports/findings-r<round>.json` (one open per class, carry-forward, no re-raising closed findings, hunk proximity or `blocks_goal`). Outside git, diff-based checks skip with a notice.
+- **Deslop gate**: `impl` runs `trio.py deslop <task-dir>` and passes `Deslop: logs/deslop-r<round>.md` on every `READY` to `verify`.
+- **Attack the Premise**: after 2 FAILs since resume, non-verifier non-`BLOCKED` handoffs require `Premises: reports/premises-r<round>.md` (`verified`/`refuted` with evidence) and `Principle: Attack the Premise - <one sentence>`.
+- **Round & ping-pong fuses**: exceeding `max_rounds` (default 3) or alternating `A, B, A` on the same file in `Touched:` sets `BLOCKED` (exit 3).
+- **Own boundary & escalation**: touching outside `--own` globs is rejected (exit 2; verifier defaults to `accept.sh`, `reports/**`). Escalate permissions, secrets, spend, irreversible actions, or ambiguous goals via `BLOCKED -> human`; reopen only after human decision with `trio.py resume <task-dir> --note "<decision>"`.
 
 ## Transport
 
-- Sessions find each other by name.
-- **Rex**: name each tab after its role (e.g., `trio-env`, `trio-impl`, `trio-verify`) and send the peer only the one-line pointer printed by `trio.py`. Run `rex __internal skill` or `rex --help` for the current send/read commands.
-- **Without Rex**: any channel that passes one line works (another tab, a subagent prompt, or a task package).
-- **agent-crew**: the Engineer may run `env`/`impl` via `agy-delegate` and the verifier via a fresh subagent or `claude -p` given only `goal.md` and the handoff pointer.
-
-## Anti-patterns
-
-- Pasting raw logs or diffs into chat messages instead of `logs/` pointers.
-- The implementer declaring itself passed (`impl -> human READY`).
-- The verifier editing implementation or environment files to make checks pass.
-- Adding a 4th or 5th role to try to go faster.
-- Continuing work after `trio.py` reports `BLOCKED`.
+- **Rex**: name tabs by role (`trio-env`, `trio-impl`, `trio-verify`) and pass only `trio.py`'s one-line pointer (`rex --help`).
+- **Without Rex / agent-crew**: any one-line channel works; `env`/`impl` may run via `agy-delegate` and `verify` via a fresh subagent or `claude -p` given only `goal.md` and the handoff pointer.
