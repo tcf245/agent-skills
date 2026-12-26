@@ -96,17 +96,27 @@ class TestTrio(unittest.TestCase):
             subprocess.run(["git", "commit", "-m", "init"], cwd=str(repo), check=True, stdout=subprocess.PIPE)
         return repo
 
-    def send_impl_ready(self, round_num: int, max_rounds: int = 3, cwd: Path | None = None, task_dir: Path | None = None) -> subprocess.CompletedProcess[str]:
+    def send_impl_ready(
+        self,
+        round_num: int,
+        max_rounds: int = 3,
+        cwd: Path | None = None,
+        task_dir: Path | None = None,
+        touched: str | list[str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         tdir = task_dir or self.task
         (tdir / "logs").mkdir(parents=True, exist_ok=True)
         (tdir / "logs" / "work.log").write_text("ok\n", encoding="utf-8")
         (tdir / "logs" / f"deslop-r{round_num}.md").write_text("# clean\n", encoding="utf-8")
+        touched_val = ", ".join(touched) if isinstance(touched, list) else touched
+        touched_line = f"Touched: {touched_val}\n" if touched_val else ""
         note = (
             f"[impl -> verify] Status: READY (Round {round_num}/{max_rounds})\n"
             "Principle: Minimal Diff - scoped round change\n"
             f"Conclusion: Round {round_num} implementation ready\n"
             "Pointers: logs/work.log\n"
             f"Deslop: logs/deslop-r{round_num}.md\n"
+            f"{touched_line}"
             "Next: Verify changes\n"
         )
         return run_trio("handoff", str(tdir), "-", input_text=note, cwd=cwd or self.root)
@@ -689,7 +699,9 @@ class TestTrio(unittest.TestCase):
             ["git", "status", "--porcelain"], cwd=str(repo), check=True, stdout=subprocess.PIPE, text=True
         ).stdout
 
-        r_ready = self.send_impl_ready(1, cwd=repo, task_dir=inner_task)
+        r_ready = self.send_impl_ready(
+            1, cwd=repo, task_dir=inner_task, touched="app.py, staged.py, new.py"
+        )
         self.assertEqual(r_ready.returncode, 0, msg=r_ready.stderr)
 
         state = json.loads((inner_task / "state.json").read_text(encoding="utf-8"))
@@ -738,7 +750,7 @@ class TestTrio(unittest.TestCase):
 
         # Round 2 touches only b.py
         (repo / "b.py").write_text("b = 2\n", encoding="utf-8")
-        self.assertEqual(self.send_impl_ready(2, cwd=repo).returncode, 0)
+        self.assertEqual(self.send_impl_ready(2, cwd=repo, touched="b.py").returncode, 0)
         sc2 = run_trio("scope", str(self.task), cwd=repo)
         self.assertEqual(sc2.returncode, 0, msg=sc2.stderr)
         self.assertIn("incremental diff from round 1", sc2.stdout)
@@ -774,7 +786,7 @@ class TestTrio(unittest.TestCase):
         )
         (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
         subprocess.run(["git", "commit", "-qam", "work"], cwd=repo, check=True)
-        self.assertEqual(self.send_impl_ready(1, cwd=repo).returncode, 0)
+        self.assertEqual(self.send_impl_ready(1, cwd=repo, touched="a.py").returncode, 0)
         sc = run_trio("scope", str(self.task), cwd=repo)
         self.assertEqual(sc.returncode, 0, msg=sc.stderr)
         self.assertIn("a.py", sc.stdout)
@@ -889,7 +901,7 @@ class TestTrio(unittest.TestCase):
         self.assertEqual(self.send_verify_fail(1, f1, cwd=repo).returncode, 0)
 
         (repo / "b.py").write_text("b = 2\n", encoding="utf-8")
-        self.assertEqual(self.send_impl_ready(2, cwd=repo).returncode, 0)
+        self.assertEqual(self.send_impl_ready(2, cwd=repo, touched="b.py").returncode, 0)
 
         # Dropping F2 silently is rejected
         f2_drop = self.make_findings(
@@ -930,7 +942,7 @@ class TestTrio(unittest.TestCase):
 
         # Round 2: touch only b.py -> reopening F1 or new id with same class on a.py must be rejected
         (repo / "b.py").write_text("b = 3\n", encoding="utf-8")
-        self.assertEqual(self.send_impl_ready(2, max_rounds=5, cwd=repo).returncode, 0)
+        self.assertEqual(self.send_impl_ready(2, max_rounds=5, cwd=repo, touched="b.py").returncode, 0)
 
         reopen_same_id = self.make_findings(
             2,
@@ -976,6 +988,7 @@ class TestTrio(unittest.TestCase):
             "Pointers: reports/premises-r3.md\n"
             "Deslop: logs/deslop-r3.md\n"
             "Premises: reports/premises-r3.md\n"
+            "Touched: a.py\n"
             "Next: Verify\n"
         )
         self.assertEqual(run_trio("handoff", str(self.task), "-", input_text=r3_note, cwd=repo).returncode, 0)
@@ -1015,7 +1028,7 @@ class TestTrio(unittest.TestCase):
         # Round 2: modify ONLY line 10 of app.py
         lines[9] = "line_10 = 100"
         (repo / "app.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
-        self.assertEqual(self.send_impl_ready(2, max_rounds=4, cwd=repo).returncode, 0)
+        self.assertEqual(self.send_impl_ready(2, max_rounds=4, cwd=repo, touched="app.py").returncode, 0)
 
         # New finding on unchanged file -> rejected with deferred hint
         f2_other = self.make_findings(
@@ -1087,7 +1100,7 @@ class TestTrio(unittest.TestCase):
         # Round 2: rename old.py -> new.py and delete drop.py
         (repo / "old.py").rename(repo / "new.py")
         (repo / "drop.py").unlink()
-        self.assertEqual(self.send_impl_ready(2, cwd=repo).returncode, 0)
+        self.assertEqual(self.send_impl_ready(2, cwd=repo, touched="old.py, new.py, drop.py").returncode, 0)
 
         sc2 = run_trio("scope", str(self.task), cwd=repo)
         self.assertEqual(sc2.returncode, 0, msg=sc2.stderr)
@@ -1144,6 +1157,414 @@ class TestTrio(unittest.TestCase):
         r_ok = self.send_verify_fail(2, f2_ok, cwd=self.root)
         self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
         self.assertIn("incremental review check is off", r_ok.stdout)
+
+    def _init_in_repo(self, repo: Path, *extra: str, task_dir: Path | None = None) -> Path:
+        tdir = task_dir or self.task
+        res = run_trio("init", str(tdir), "--goal", "Verify real git diff", *extra, cwd=repo)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        return tdir
+
+    def _make_note(
+        self,
+        sender: str,
+        receiver: str,
+        status: str = "READY",
+        round_num: int = 1,
+        max_rounds: int = 3,
+        touched: str | None = None,
+        extra_lines: str = "",
+        task_dir: Path | None = None,
+    ) -> str:
+        tdir = task_dir or self.task
+        (tdir / "logs").mkdir(parents=True, exist_ok=True)
+        (tdir / "logs" / "work.log").write_text("ok\n", encoding="utf-8")
+        lines = [f"[{sender} -> {receiver}] Status: {status} (Round {round_num}/{max_rounds})"]
+        if status != "BLOCKED":
+            lines.append("Principle: Minimal Diff - scoped change")
+        lines.append("Conclusion: Step complete")
+        lines.append("Pointers: logs/work.log")
+        if touched is not None:
+            lines.append(f"Touched: {touched}")
+        if extra_lines:
+            lines.extend(extra_lines.strip().splitlines())
+        lines.append("Next: Continue")
+        return "\n".join(lines) + "\n"
+
+    def test_fb164_undeclared_change_rejected_and_state_untouched(self) -> None:
+        """FB-164: undeclared change is rejected with ready-to-paste Touched and leaves state untouched."""
+        repo = self.init_git_repo(initial_files={"a.py": "a = 1\n"})
+        self._init_in_repo(repo)
+        state_before = (self.task / "state.json").read_text(encoding="utf-8")
+        base_before = json.loads(state_before)["diff_bases"][str(repo.resolve())]
+
+        (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+        res = self.send_impl_ready(1, cwd=repo)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("a.py", res.stderr)
+        self.assertIn("Touched: a.py", res.stderr)
+        self.assertIn("trio.py baseline", res.stderr)
+        self.assertEqual((self.task / "state.json").read_text(encoding="utf-8"), state_before)
+        self.assertEqual(list((self.task / "handoffs").iterdir()), [])
+        self.assertEqual(self.read_state()["diff_bases"][str(repo.resolve())], base_before)
+
+    def test_fb164_committed_before_handoff_still_caught(self) -> None:
+        """FB-164: changes committed before handoff are still caught by the tree comparison."""
+        repo = self.init_git_repo(initial_files={"a.py": "a = 1\n"})
+        self._init_in_repo(repo)
+        (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+        subprocess.run(["git", "commit", "-qam", "commit before handoff"], cwd=str(repo), check=True)
+
+        res = self.send_impl_ready(1, cwd=repo)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("a.py", res.stderr)
+
+        res_ok = self.send_impl_ready(1, cwd=repo, touched="a.py")
+        self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
+
+    def test_fb164_actual_change_outside_own_rejected_despite_clean_touched(self) -> None:
+        """FB-164: real diff outside sender Own globs is rejected even when Touched looks clean."""
+        repo = self.init_git_repo(initial_files={"src/a.py": "a = 1\n", "infra/b.sh": "echo 1\n"})
+        self._init_in_repo(repo, "--own", "impl=src/**", "--own", "env=infra/**")
+
+        (repo / "src/a.py").write_text("a = 2\n", encoding="utf-8")
+        (repo / "infra/b.sh").write_text("echo 2\n", encoding="utf-8")
+        res = self.send_impl_ready(1, cwd=repo, touched="src/a.py")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("infra/b.sh", res.stderr)
+        self.assertIn("src/**", res.stderr)
+        self.assertIn("env", res.stderr)
+        self.assertIn("real git diff", res.stderr)
+        self.assertIn("trio.py baseline", res.stderr)
+
+    def test_fb164_verifier_editing_impl_file_rejected_on_fail_and_ready(self) -> None:
+        """FB-164: verifier that edits an implementation file is rejected on FAIL and READY -> human."""
+        repo = self.init_git_repo(initial_files={"app.py": "a = 1\n"})
+        self._init_in_repo(repo)
+
+        (repo / "app.py").write_text("a = 2\n", encoding="utf-8")
+        f1 = self.make_findings(1)
+        r_fail = self.send_verify_fail(1, f1, cwd=repo)
+        self.assertEqual(r_fail.returncode, 2)
+        self.assertIn("app.py", r_fail.stderr)
+        self.assertIn("real git diff", r_fail.stderr)
+
+        (self.task / "accept.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        (self.task / "accept.sh").chmod(0o755)
+        self.assertEqual(run_trio("relock", str(self.task), "--note", "pass script", cwd=repo).returncode, 0)
+        self.assertEqual(run_trio("accept", str(self.task), cwd=repo).returncode, 0)
+        self.make_artifact("reports/final.md")
+        ready = self._make_note("verify", "human", "READY")
+        r_ready = run_trio("handoff", str(self.task), "-", input_text=ready, cwd=repo)
+        self.assertEqual(r_ready.returncode, 2)
+        self.assertIn("app.py", r_ready.stderr)
+        self.assertIn("real git diff", r_ready.stderr)
+
+    def test_fb164_sender_without_globs_touching_other_role_globs_rejected(self) -> None:
+        """FB-164: sender without Own globs touching another non-verifier role's globs is rejected."""
+        repo = self.init_git_repo(initial_files={"infra/setup.sh": "echo 1\n", "reports/readme.md": "hi\n"})
+        self._init_in_repo(repo, "--own", "env=infra/**")
+
+        (repo / "infra/setup.sh").write_text("echo 2\n", encoding="utf-8")
+        res = self.send_impl_ready(1, cwd=repo, touched="infra/setup.sh")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("infra/setup.sh", res.stderr)
+        self.assertIn("env", res.stderr)
+        self.assertIn("real git diff", res.stderr)
+
+        # Reverting infra/setup.sh and editing reports/readme.md (matches verifier's default reports/**) is allowed
+        (repo / "infra/setup.sh").write_text("echo 1\n", encoding="utf-8")
+        (repo / "reports/readme.md").write_text("updated\n", encoding="utf-8")
+        res_ok = self.send_impl_ready(1, cwd=repo, touched="reports/readme.md")
+        self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
+
+    def test_fb164_touched_entry_without_actual_change_rejected(self) -> None:
+        """FB-164: Touched entry or glob with no actual change since previous handoff is rejected."""
+        repo = self.init_git_repo(initial_files={"app.py": "a = 1\n", "src/a.py": "x = 1\n"})
+        self._init_in_repo(repo)
+
+        res_file = self.send_impl_ready(1, cwd=repo, touched="app.py")
+        self.assertEqual(res_file.returncode, 2)
+        self.assertIn("app.py", res_file.stderr)
+        self.assertIn("trio.py baseline", res_file.stderr)
+
+        res_glob = self.send_impl_ready(1, cwd=repo, touched="src/**")
+        self.assertEqual(res_glob.returncode, 2)
+        self.assertIn("src/**", res_glob.stderr)
+
+    def test_fb164_task_dir_and_gitignored_touched_entries_accepted(self) -> None:
+        """FB-164: Touched entries inside task dir, outside repo, or gitignored are exempt."""
+        repo = self.init_git_repo(initial_files={".gitignore": "build/\n*.tmp\n", "app.py": "a = 1\n"})
+        inner_task = repo / ".trio-task"
+        self._init_in_repo(repo, task_dir=inner_task)
+
+        (repo / "build").mkdir()
+        (repo / "build" / "out.log").write_text("ignored\n", encoding="utf-8")
+        (repo / "scratch.tmp").write_text("ignored\n", encoding="utf-8")
+        outside = self.root / "outside.txt"
+        outside.write_text("out\n", encoding="utf-8")
+
+        res = self.send_impl_ready(
+            1,
+            cwd=repo,
+            task_dir=inner_task,
+            touched=f".trio-task/logs/work.log, logs/work.log, build/out.log, scratch.tmp, {outside}",
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_fb164_glob_and_directory_touched_entries_accepted(self) -> None:
+        """FB-164: glob and trailing-slash directory Touched entries cover actual paths and pass Own check."""
+        repo = self.init_git_repo(initial_files={"src/a.py": "1\n", "src/sub/b.py": "1\n"})
+        self._init_in_repo(repo, "--own", "impl=src/**")
+
+        (repo / "src/a.py").write_text("2\n", encoding="utf-8")
+        (repo / "src/sub/b.py").write_text("2\n", encoding="utf-8")
+        r1 = self.send_impl_ready(1, cwd=repo, touched="src/**")
+        self.assertEqual(r1.returncode, 0, msg=r1.stderr)
+
+        (repo / "src/sub/c.py").write_text("3\n", encoding="utf-8")
+        note2 = self._make_note("impl", "env", "READY", touched="src/")
+        r2 = run_trio("handoff", str(self.task), "-", input_text=note2, cwd=repo)
+        self.assertEqual(r2.returncode, 0, msg=r2.stderr)
+
+    def test_fb164_deletion_rename_and_non_ascii_filename(self) -> None:
+        """FB-164: deletion, both sides of rename, and non-ASCII filename are checked via -z diff."""
+        repo = self.init_git_repo(initial_files={"drop.py": "d\n", "old.py": "same content\n" * 5})
+        self._init_in_repo(repo)
+
+        (repo / "drop.py").unlink()
+        (repo / "old.py").rename(repo / "new.py")
+        (repo / "测试-café.py").write_text("x = 1\n", encoding="utf-8")
+
+        r_miss = self.send_impl_ready(1, cwd=repo, touched="new.py, 测试-café.py")
+        self.assertEqual(r_miss.returncode, 2)
+        self.assertIn("drop.py", r_miss.stderr)
+        self.assertIn("old.py", r_miss.stderr)
+
+        r_ok = self.send_impl_ready(1, cwd=repo, touched="drop.py, old.py, new.py, 测试-café.py")
+        self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+
+    def test_fb164_files_dirty_before_init_not_blamed(self) -> None:
+        """FB-164: files already dirty or untracked at init are not blamed on later handoffs."""
+        repo = self.init_git_repo(initial_files={"dirty.py": "1\n", "app.py": "1\n"})
+        (repo / "dirty.py").write_text("pre-existing edit\n", encoding="utf-8")
+        (repo / "untracked_before.txt").write_text("pre\n", encoding="utf-8")
+        self._init_in_repo(repo)
+
+        (repo / "app.py").write_text("2\n", encoding="utf-8")
+        res = self.send_impl_ready(1, cwd=repo, touched="app.py")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_fb164_second_handoff_only_covers_changes_since_first(self) -> None:
+        """FB-164: second handoff covers only changes made after the first accepted handoff."""
+        repo = self.init_git_repo(initial_files={"a.py": "1\n", "b.py": "1\n"})
+        self._init_in_repo(repo)
+
+        (repo / "a.py").write_text("2\n", encoding="utf-8")
+        n1 = self._make_note("env", "impl", "READY", touched="a.py")
+        self.assertEqual(run_trio("handoff", str(self.task), "-", input_text=n1, cwd=repo).returncode, 0)
+
+        (repo / "b.py").write_text("2\n", encoding="utf-8")
+        r_stale = self.send_impl_ready(1, cwd=repo, touched="a.py, b.py")
+        self.assertEqual(r_stale.returncode, 2)
+        self.assertIn("a.py", r_stale.stderr)
+
+        r_ok = self.send_impl_ready(1, cwd=repo, touched="b.py")
+        self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+
+    def test_fb164_rejected_handoff_can_be_corrected_and_resent(self) -> None:
+        """FB-164: rejected handoff can be fixed with an honest Touched line and resent cleanly."""
+        repo = self.init_git_repo(initial_files={"a.py": "1\n"})
+        self._init_in_repo(repo)
+        (repo / "a.py").write_text("2\n", encoding="utf-8")
+
+        r1 = self.send_impl_ready(1, cwd=repo)
+        self.assertEqual(r1.returncode, 2)
+
+        r2 = self.send_impl_ready(1, cwd=repo, touched="a.py")
+        self.assertEqual(r2.returncode, 0, msg=r2.stderr)
+        self.assertIn("001-impl-verify-READY.md", r2.stdout)
+
+    def test_fb164_ping_pong_uses_actual_files_even_when_declared_via_glob(self) -> None:
+        """FB-164: ping-pong tracks real changed files from the diff even when declared via a glob."""
+        repo = self.init_git_repo(initial_files={"src/shared.py": "0\n"})
+        self._init_in_repo(repo)
+
+        seq = [("env", "impl", "1\n"), ("impl", "env", "2\n"), ("env", "impl", "3\n")]
+        for idx, (src, dst, content) in enumerate(seq, start=1):
+            (repo / "src/shared.py").write_text(content, encoding="utf-8")
+            note = self._make_note(src, dst, "READY", touched="src/**")
+            res = run_trio("handoff", str(self.task), "-", input_text=note, cwd=repo)
+            expected_rc = 3 if idx == 3 else 0
+            self.assertEqual(res.returncode, expected_rc, msg=res.stderr + res.stdout)
+            if idx == 3:
+                self.assertIn("ping-pong on src/shared.py between env and impl", res.stdout)
+
+    def test_fb164_blocked_passes_and_does_not_move_baseline(self) -> None:
+        """FB-164: BLOCKED skips diff check and leaves diff_bases unchanged across BLOCKED and resume."""
+        repo = self.init_git_repo(initial_files={"infra/a.sh": "1\n"})
+        self._init_in_repo(repo, "--own", "env=infra/**", "--own", "impl=src/**")
+        base_before = self.read_state()["diff_bases"][str(repo.resolve())]
+
+        (repo / "infra/a.sh").write_text("2\n", encoding="utf-8")
+        blk = self._make_note("impl", "human", "BLOCKED")
+        r_blk = run_trio("handoff", str(self.task), "-", input_text=blk, cwd=repo)
+        self.assertEqual(r_blk.returncode, 3, msg=r_blk.stderr)
+        self.assertEqual(self.read_state()["diff_bases"][str(repo.resolve())], base_before)
+
+        r_res = run_trio("resume", str(self.task), "--note", "env will review", cwd=repo)
+        self.assertEqual(r_res.returncode, 0, msg=r_res.stderr)
+        self.assertEqual(self.read_state()["diff_bases"][str(repo.resolve())], base_before)
+
+        # Changes are still unaccounted for on the next handoff
+        n_miss = self._make_note("env", "impl", "READY")
+        self.assertEqual(run_trio("handoff", str(self.task), "-", input_text=n_miss, cwd=repo).returncode, 2)
+        n_ok = self._make_note("env", "impl", "READY", touched="infra/a.sh")
+        self.assertEqual(run_trio("handoff", str(self.task), "-", input_text=n_ok, cwd=repo).returncode, 0)
+
+    def test_fb164_baseline_needs_note_and_clears_difference(self) -> None:
+        """FB-164: baseline subcommand requires non-empty note, clears diff, and preserves history compatibility."""
+        repo = self.init_git_repo(initial_files={"a.py": "1\n"})
+        self._init_in_repo(repo)
+
+        r_empty = run_trio("baseline", str(self.task), "--note", "   ", cwd=repo)
+        self.assertEqual(r_empty.returncode, 2)
+
+        (repo / "a.py").write_text("human edit\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(1, cwd=repo).returncode, 2)
+
+        r_base = run_trio("baseline", str(self.task), "--note", "human hotfix", cwd=repo)
+        self.assertEqual(r_base.returncode, 0, msg=r_base.stderr)
+        state = self.read_state()
+        entry = state["history"][-1]
+        self.assertEqual(entry["type"], "baseline")
+        self.assertEqual(entry["from"], "human")
+        self.assertEqual(entry["note"], "human hotfix")
+        self.assertEqual(len(entry["tree"]), 40)
+        self.assertIn("ts", entry)
+
+        # status, numbering, and epochs remain intact
+        st = run_trio("status", str(self.task), cwd=repo)
+        self.assertEqual(st.returncode, 0, msg=st.stderr)
+        r_ok = self.send_impl_ready(1, cwd=repo)
+        self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+        self.assertIn("001-impl-verify-READY.md", r_ok.stdout)
+
+    def test_fb164_old_state_without_diff_bases(self) -> None:
+        """FB-164: legacy state.json without diff_bases prints notice, records baseline, and enforces next handoff."""
+        repo = self.init_git_repo(initial_files={"a.py": "1\n", "b.py": "1\n"})
+        self._init_in_repo(repo)
+        state = self.read_state()
+        del state["diff_bases"]
+        del state["repo_root"]
+        (self.task / "state.json").write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+        (repo / "a.py").write_text("2\n", encoding="utf-8")
+        n1 = self._make_note("env", "impl", "READY")
+        r1 = run_trio("handoff", str(self.task), "-", input_text=n1, cwd=repo)
+        self.assertEqual(r1.returncode, 0, msg=r1.stderr)
+        self.assertIn("notice:", r1.stdout)
+        self.assertIn(str(repo.resolve()), self.read_state()["diff_bases"])
+
+        (repo / "b.py").write_text("2\n", encoding="utf-8")
+        self.assertEqual(self.send_impl_ready(1, cwd=repo).returncode, 2)
+        self.assertEqual(self.send_impl_ready(1, cwd=repo, touched="b.py").returncode, 0)
+
+    def test_fb164_handoff_from_non_git_cwd_checked_via_repo_root(self) -> None:
+        """FB-164: handoff invoked from a non-git cwd still checks the repo recorded in state.repo_root."""
+        repo = self.init_git_repo(initial_files={"a.py": "1\n"})
+        self._init_in_repo(repo)
+        (repo / "a.py").write_text("2\n", encoding="utf-8")
+
+        r_bad = self.send_impl_ready(1, cwd=self.root)
+        self.assertEqual(r_bad.returncode, 2)
+        self.assertIn("a.py", r_bad.stderr)
+
+        r_ok = self.send_impl_ready(1, cwd=self.root, touched="a.py")
+        self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+
+    def test_fb164_second_worktree(self) -> None:
+        """FB-164: second worktree only blames paths differing from base_tree and other recorded baselines."""
+        repo = self.init_git_repo(initial_files={"a.py": "1\n", "b.py": "1\n"})
+        self._init_in_repo(repo)
+
+        # Handoff 1 in main worktree commits a.py
+        (repo / "a.py").write_text("2\n", encoding="utf-8")
+        subprocess.run(["git", "commit", "-qam", "edit a"], cwd=str(repo), check=True)
+        n1 = self._make_note("env", "impl", "READY", touched="a.py")
+        self.assertEqual(run_trio("handoff", str(self.task), "-", input_text=n1, cwd=repo).returncode, 0)
+
+        # Second worktree created from HEAD (contains a.py=2), edits only b.py
+        wt2 = self.root / "wt2"
+        subprocess.run(
+            ["git", "worktree", "add", "-b", "wt2-branch", str(wt2)],
+            cwd=str(repo),
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            (wt2 / "b.py").write_text("2\n", encoding="utf-8")
+            r_miss = self.send_impl_ready(1, cwd=wt2)
+            self.assertEqual(r_miss.returncode, 2)
+            self.assertIn("b.py", r_miss.stderr)
+            self.assertNotIn("a.py", r_miss.stderr)
+
+            r_ok = self.send_impl_ready(1, cwd=wt2, touched="b.py")
+            self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+            self.assertIn(str(wt2.resolve()), self.read_state()["diff_bases"])
+        finally:
+            subprocess.run(
+                ["git", "worktree", "remove", "--force", str(wt2)],
+                cwd=str(repo),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+    def test_fb164_non_git_task_keeps_working_with_notice(self) -> None:
+        """FB-164: task initialized outside git keeps working with a one-line notice."""
+        self.init_default()
+        state = self.read_state()
+        self.assertIsNone(state["repo_root"])
+        self.assertEqual(state["diff_bases"], {})
+
+        n1 = self._make_note("env", "impl", "READY", touched="anything.py")
+        r1 = run_trio("handoff", str(self.task), "-", input_text=n1, cwd=self.root)
+        self.assertEqual(r1.returncode, 0, msg=r1.stderr)
+        self.assertIn("notice:", r1.stdout)
+        self.assertIn("anything.py", self.read_state()["touches"])
+
+    def test_fb164_path_cap_and_broken_baseline_error(self) -> None:
+        """FB-164: error path lists cap at 10 plus '... and N more'; bad baseline points to trio.py baseline."""
+        repo = self.init_git_repo(initial_files={"a.py": "1\n"})
+        self._init_in_repo(repo)
+        for i in range(12):
+            (repo / f"f{i:02d}.py").write_text(f"{i}\n", encoding="utf-8")
+        r_cap = self.send_impl_ready(1, cwd=repo)
+        self.assertEqual(r_cap.returncode, 2)
+        self.assertIn("... and 2 more", r_cap.stderr)
+
+        # Corrupt recorded baseline -> die pointing to trio.py baseline
+        state = self.read_state()
+        state["diff_bases"][str(repo.resolve())] = "0" * 40
+        (self.task / "state.json").write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        r_bad = self.send_impl_ready(1, cwd=repo, touched="f*.py")
+        self.assertEqual(r_bad.returncode, 2)
+        self.assertIn("trio.py baseline", r_bad.stderr)
+
+        # Task initialized in git, but snapshot cannot be taken -> die (never downgrade silently)
+        state["repo_root"] = str(self.root / "missing-repo")
+        (self.task / "state.json").write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        r_nogit = self.send_impl_ready(1, cwd=self.root)
+        self.assertEqual(r_nogit.returncode, 2)
+        self.assertIn("where git works", r_nogit.stderr)
+
+    def test_task_dir_at_repo_root_is_refused(self) -> None:
+        """FB-164: state.json at the repo root would make every later handoff look like an undeclared change."""
+        repo = self.init_git_repo()
+        res = run_trio("init", ".", "--goal", "g", cwd=repo)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("cannot be the repository root", res.stderr)
+        self.assertFalse((repo / "state.json").exists())
 
 
 if __name__ == "__main__":
