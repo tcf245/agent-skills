@@ -231,6 +231,9 @@ def cmd_init(args: argparse.Namespace) -> int:
             f"{state_path(task_dir)} already exists. Choose a new task directory "
             "or run `trio.py status` to inspect the existing crew."
         )
+    if task_dir.resolve() == git_repo_root():
+        # Snapshots leave the task dir out; at the repo root, state.json itself would show up as an undeclared change.
+        die("the task directory cannot be the repository root. Use a subdirectory, e.g. `trio.py init .crew/<task>`.")
     goal_text = args.goal.strip()
     if not goal_text:
         die("--goal cannot be empty. Pass a concise description of the target outcome.")
@@ -271,6 +274,18 @@ def cmd_init(args: argparse.Namespace) -> int:
         card = render_role_card(role, own[role])
         (task_dir / "roles" / f"{role}.md").write_text(card, encoding="utf-8")
 
+    init_root = git_repo_root()
+    init_base_tree = git_head_tree(init_root) if init_root else None
+    diff_bases: dict[str, str] = {}
+    if init_root is not None:
+        init_snap = capture_tree_snapshot(task_dir, repo_root=init_root)
+        if init_snap is None:
+            die(
+                f"failed to capture initial git tree snapshot for {init_root}; "
+                "run `trio.py init` where git works."
+            )
+        diff_bases[str(init_root)] = init_snap
+
     state = {
         "version": 1,
         "goal_file": "goal.md",
@@ -283,7 +298,9 @@ def cmd_init(args: argparse.Namespace) -> int:
         "blocked_reason": None,
         "accept_sha": None,
         "accept_runs": [],
-        "base_tree": git_head_tree(init_root) if (init_root := git_repo_root()) else None,
+        "repo_root": str(init_root) if init_root else None,
+        "base_tree": init_base_tree,
+        "diff_bases": diff_bases,
         "snapshots": {},
         "findings_reports": {},
         "history": [],
@@ -333,12 +350,15 @@ def normalize_ws(text: str) -> str:
 
 
 def git_repo_root() -> Path | None:
-    proc = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    except OSError:
+        return None
     if proc.returncode != 0:
         return None
     raw = proc.stdout.strip()
@@ -356,21 +376,26 @@ def git_head_tree(repo_root: Path) -> str:
     return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else EMPTY_TREE_SHA
 
 
-def capture_tree_snapshot(task_dir: Path) -> str | None:
-    repo_root = git_repo_root()
+def capture_tree_snapshot(task_dir: Path, repo_root: Path | None = None) -> str | None:
     if repo_root is None:
+        repo_root = git_repo_root()
+    if repo_root is None or not repo_root.is_dir():
         return None
+    repo_root = repo_root.resolve()
 
-    head_exists = (
-        subprocess.run(
-            ["git", "rev-parse", "--verify", "HEAD"],
-            cwd=str(repo_root),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        ).returncode
-        == 0
-    )
+    try:
+        head_exists = (
+            subprocess.run(
+                ["git", "rev-parse", "--verify", "HEAD"],
+                cwd=str(repo_root),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            ).returncode
+            == 0
+        )
+    except OSError:
+        return None
 
     with tempfile.TemporaryDirectory(prefix="trio-index-") as td:
         env = os.environ.copy()
@@ -422,6 +447,45 @@ def capture_tree_snapshot(task_dir: Path) -> str | None:
         if wt.returncode != 0:
             return None
         return wt.stdout.strip() or None
+
+
+def git_tree_exists(repo_root: Path, tree_sha: str) -> bool:
+    try:
+        proc = subprocess.run(
+            ["git", "cat-file", "-t", tree_sha],
+            cwd=str(repo_root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    except OSError:
+        return False
+    return proc.returncode == 0 and proc.stdout.strip() == "tree"
+
+
+def git_diff_tree_paths(
+    repo_root: Path, base_tree: str, target_tree: str
+) -> tuple[list[str] | None, str | None]:
+    try:
+        proc = subprocess.run(
+            ["git", "diff", "--no-renames", "--name-only", "-z", base_tree, target_tree],
+            cwd=str(repo_root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as exc:
+        return None, str(exc)
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        return None, err or "git diff --name-only failed"
+    paths: list[str] = []
+    for raw in proc.stdout.split(b"\x00"):
+        if not raw:
+            continue
+        norm = normalize_touched_path(raw.decode("utf-8", errors="replace"))
+        if norm:
+            paths.append(norm)
+    return paths, None
 
 
 def compute_tree_diff(repo_root: Path, base_tree: str, target_tree: str) -> tuple[dict | None, str | None]:
@@ -809,6 +873,275 @@ def normalize_touched_path(raw: str) -> str:
     return cleaned
 
 
+def touched_entry_matches(entry: str, path: str) -> bool:
+    if entry == path:
+        return True
+    if entry.endswith("/"):
+        return path.startswith(entry) or fnmatch.fnmatch(path, entry + "*")
+    return fnmatch.fnmatch(path, entry)
+
+
+def format_path_list(paths: list[str], cap: int = 10) -> str:
+    shown = paths[:cap]
+    out = ", ".join(shown)
+    extra = len(paths) - cap
+    if extra > 0:
+        out += f" ... and {extra} more"
+    return out
+
+
+def suggest_touched_value(actual: list[str]) -> str:
+    if not actual:
+        return ""
+    budget = MAX_LINE_LEN - len("Touched: ")
+    joined = ", ".join(actual)
+    if len(joined) <= budget:
+        return joined
+
+    dirs: list[str] = []
+    seen_dirs: set[str] = set()
+    for p in actual:
+        key = f"{p.rsplit('/', 1)[0]}/" if "/" in p else p
+        if key not in seen_dirs:
+            seen_dirs.add(key)
+            dirs.append(key)
+    joined_dirs = ", ".join(dirs)
+    if len(joined_dirs) <= budget:
+        return joined_dirs
+
+    tops: list[str] = []
+    seen_tops: set[str] = set()
+    for p in actual:
+        key = f"{p.split('/', 1)[0]}/**" if "/" in p else p
+        if key not in seen_tops:
+            seen_tops.add(key)
+            tops.append(key)
+    return ", ".join(tops)
+
+
+def is_exempt_touched_entry(entry: str, task_dir: Path, repo_root: Path) -> bool:
+    resolved_task = task_dir.resolve()
+    resolved_repo = repo_root.resolve()
+
+    m_glob = re.search(r"[*?\[\]]", entry)
+    prefix = entry[: m_glob.start()].rstrip("/") if m_glob else (entry.rstrip("/") or entry)
+
+    if prefix:
+        p = Path(prefix)
+        if p.is_absolute():
+            rp = p.resolve()
+            if rp == resolved_task or rp.is_relative_to(resolved_task):
+                return True
+            if not (rp == resolved_repo or rp.is_relative_to(resolved_repo)):
+                return True
+        else:
+            rp_repo = (resolved_repo / p).resolve()
+            if rp_repo == resolved_task or rp_repo.is_relative_to(resolved_task):
+                return True
+            if not (rp_repo == resolved_repo or rp_repo.is_relative_to(resolved_repo)):
+                return True
+            if resolved_task != resolved_repo:
+                cand_task = (resolved_task / p).resolve()
+                if (
+                    (cand_task == resolved_task or cand_task.is_relative_to(resolved_task))
+                    and cand_task.exists()
+                    and not rp_repo.exists()
+                ):
+                    return True
+            cand_cwd = (Path.cwd() / p).resolve()
+            if cand_cwd.exists() and not (
+                cand_cwd == resolved_repo or cand_cwd.is_relative_to(resolved_repo)
+            ):
+                return True
+
+    ignore_arg: str | None = None
+    if Path(entry).is_absolute():
+        rp_abs = Path(entry).resolve()
+        if rp_abs.is_relative_to(resolved_repo):
+            ignore_arg = rp_abs.relative_to(resolved_repo).as_posix()
+    else:
+        ignore_arg = entry
+
+    if ignore_arg:
+        try:
+            proc = subprocess.run(
+                ["git", "check-ignore", "-q", "--", ignore_arg],
+                cwd=str(resolved_repo),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            if proc.returncode == 0:
+                return True
+        except OSError:
+            pass
+
+    return False
+
+
+def check_handoff_diff(
+    task_dir: Path,
+    state: dict,
+    sender: str,
+    touched: list[str],
+    own_map: dict[str, list[str]],
+) -> dict:
+    task_in_git = bool(state.get("repo_root")) or bool(state.get("base_tree")) or bool(state.get("diff_bases"))
+    cwd_root = git_repo_root()
+    effective_root = cwd_root
+    if effective_root is None and state.get("repo_root"):
+        effective_root = Path(state["repo_root"]).resolve()
+
+    if effective_root is None:
+        if task_in_git:
+            die(
+                "task was initialized in git, but git cannot take a snapshot from this environment. "
+                "Run the handoff where git works."
+            )
+        return {
+            "diff_checked": False,
+            "actual": [],
+            "repo_root": None,
+            "captured_tree": None,
+            "snapshot_taken": True,
+            "record_baseline": False,
+            "notice": "git diff check is off (not in a git repository); using self-reported Touched.",
+        }
+
+    captured_tree = capture_tree_snapshot(task_dir, repo_root=effective_root)
+    if captured_tree is None:
+        die(
+            f"failed to capture git tree snapshot for {effective_root}; "
+            "run the handoff where git works."
+        )
+
+    if "diff_bases" not in state:
+        return {
+            "diff_checked": False,
+            "actual": [],
+            "repo_root": effective_root,
+            "captured_tree": captured_tree,
+            "snapshot_taken": True,
+            "record_baseline": True,
+            "notice": (
+                f"no diff_bases in state.json; recording baseline for {effective_root} "
+                "and starting git diff checks from this handoff."
+            ),
+        }
+
+    diff_bases: dict[str, str] = state.get("diff_bases") or {}
+    root_key = str(effective_root)
+    actual: list[str]
+
+    if root_key in diff_bases:
+        base_tree = diff_bases[root_key]
+        paths, err = git_diff_tree_paths(effective_root, base_tree, captured_tree)
+        if paths is None:
+            die(
+                f"git diff against recorded baseline '{base_tree}' failed ({err}). "
+                f"A human can reset the baseline with `trio.py baseline {task_dir} --note \"<reason>\"`."
+            )
+        actual = paths
+    else:
+        candidates: list[str] = []
+        if state.get("base_tree") and state["base_tree"] != EMPTY_TREE_SHA:
+            candidates.append(state["base_tree"])
+        for t in diff_bases.values():
+            if t and t != EMPTY_TREE_SHA and t not in candidates:
+                candidates.append(t)
+        readable = [t for t in candidates if git_tree_exists(effective_root, t)]
+        if not readable:
+            return {
+                "diff_checked": False,
+                "actual": [],
+                "repo_root": effective_root,
+                "captured_tree": captured_tree,
+                "snapshot_taken": True,
+                "record_baseline": True,
+                "notice": (
+                    f"no diff baseline for {effective_root}; recording baseline "
+                    "and starting git diff checks from this handoff."
+                ),
+            }
+        diff_sets: list[set[str]] = []
+        for ref_tree in readable:
+            paths, err = git_diff_tree_paths(effective_root, ref_tree, captured_tree)
+            if paths is None:
+                die(
+                    f"git diff against recorded baseline '{ref_tree}' failed ({err}). "
+                    f"A human can reset the baseline with `trio.py baseline {task_dir} --note \"<reason>\"`."
+                )
+            diff_sets.append(set(paths))
+        actual = sorted(set.intersection(*diff_sets))
+
+    baseline_hint = (
+        "If this came from a human edit, an upstream merge, or another role working in parallel, "
+        f"a human can run `trio.py baseline {task_dir} --note \"<reason>\"`."
+    )
+
+    sender_globs = own_map.get(sender, [])
+    own_violations: list[tuple[str, list[str]]] = []
+    for p in actual:
+        if sender_globs:
+            if not any(fnmatch.fnmatch(p, pat) for pat in sender_globs):
+                owners = find_owner_roles(p, own_map, exclude=sender)
+                own_violations.append((p, owners))
+        else:
+            other_owners = [
+                r for r in find_owner_roles(p, own_map, exclude=sender) if not is_verifier(r, state)
+            ]
+            if other_owners:
+                own_violations.append((p, other_owners))
+
+    if own_violations:
+        bad_paths = [p for p, _ in own_violations]
+        owners_agg = sorted({r for _, owners in own_violations for r in owners})
+        owner_str = ", ".join(owners_agg) if owners_agg else "human"
+        globs_str = ", ".join(sender_globs) if sender_globs else "(none)"
+        die(
+            f"real git diff contains path(s) outside {sender}'s Own boundary "
+            f"({sender} owns {globs_str}; owning role(s): {owner_str}): "
+            f"{format_path_list(bad_paths)}. "
+            "Revert or gitignore generated files, declare only your changes, or have the owning role make the change. "
+            f"{baseline_hint}"
+        )
+
+    missing = [p for p in actual if not any(touched_entry_matches(entry, p) for entry in touched)]
+    if missing:
+        suggested = suggest_touched_value(actual)
+        die(
+            f"real git diff contains undeclared path(s) not covered by Touched: "
+            f"{format_path_list(missing)}. "
+            f"Declare them (`Touched: {suggested}`), revert or gitignore generated files, "
+            "or have the owning role make the change. "
+            f"{baseline_hint}"
+        )
+
+    unbacked = [
+        entry
+        for entry in touched
+        if not any(touched_entry_matches(entry, p) for p in actual)
+        and not is_exempt_touched_entry(entry, task_dir, effective_root)
+    ]
+    if unbacked:
+        die(
+            f"Touched entry/entries have no actual change in the real git diff since the previous handoff: "
+            f"{format_path_list(unbacked)}. "
+            "Declare only paths you actually changed, revert or gitignore generated files, "
+            "or have the owning role make the change. "
+            f"{baseline_hint}"
+        )
+
+    return {
+        "diff_checked": True,
+        "actual": actual,
+        "repo_root": effective_root,
+        "captured_tree": captured_tree,
+        "snapshot_taken": True,
+        "record_baseline": True,
+        "notice": None,
+    }
+
+
 def parse_handoff(text: str, state: dict, task_dir: Path) -> dict:
     raw_lines = text.splitlines()
     for idx, line in enumerate(raw_lines, start=1):
@@ -1006,6 +1339,18 @@ def cmd_handoff(args: argparse.Namespace) -> int:
                     f"hand it to {target}."
                 )
 
+    diff_res: dict = {
+        "diff_checked": False,
+        "actual": [],
+        "repo_root": None,
+        "captured_tree": None,
+        "snapshot_taken": False,
+        "record_baseline": False,
+        "notice": None,
+    }
+    if h_status != "BLOCKED" and sender != "human":
+        diff_res = check_handoff_diff(task_dir, state, sender, parsed["touched"], own_map)
+
     epoch = current_resume_epoch(state)
     round_runs = [r for r in state.get("accept_runs", []) if r.get("epoch", 0) == epoch]
     if is_verifier(sender, state) and h_status == "READY" and receiver == "human":
@@ -1080,15 +1425,26 @@ def cmd_handoff(args: argparse.Namespace) -> int:
         }
     )
 
+    if diff_res["record_baseline"] and diff_res["repo_root"] is not None and diff_res["captured_tree"] is not None:
+        state.setdefault("diff_bases", {})[str(diff_res["repo_root"])] = diff_res["captured_tree"]
+        if "repo_root" not in state:
+            state["repo_root"] = str(diff_res["repo_root"])
+
     if h_status == "READY" and is_verifier(receiver, state) and not is_verifier(sender, state):
-        state.setdefault("snapshots", {})[snapshot_key(epoch, parsed["round"])] = capture_tree_snapshot(task_dir)
+        review_snap = (
+            diff_res["captured_tree"]
+            if diff_res["snapshot_taken"]
+            else capture_tree_snapshot(task_dir)
+        )
+        state.setdefault("snapshots", {})[snapshot_key(epoch, parsed["round"])] = review_snap
 
     if validated_findings is not None:
         state.setdefault("findings_reports", {})[snapshot_key(epoch, parsed["round"])] = validated_findings
 
     touches: dict[str, list[str]] = state.setdefault("touches", {})
     blocked_reason: str | None = None
-    for rel_file in parsed["touched"]:
+    touch_paths = diff_res["actual"] if diff_res["diff_checked"] else parsed["touched"]
+    for rel_file in touch_paths:
         lst = touches.setdefault(rel_file, [])
         lst.append(sender)
         pp = is_ping_pong(lst)
@@ -1117,6 +1473,8 @@ def cmd_handoff(args: argparse.Namespace) -> int:
         f"trio: {out_path.as_posix()} (Round {parsed['round']}/{state['max_rounds']}) "
         f"-> deliver this path to {receiver}"
     )
+    if diff_res["notice"]:
+        print(f"trio: notice: {diff_res['notice']}")
     if findings_notice:
         print(f"trio: notice: {findings_notice}")
     if state["status"] == "BLOCKED":
@@ -1311,6 +1669,46 @@ def cmd_relock(args: argparse.Namespace) -> int:
     )
     save_state(task_dir, state)
     print(f"trio: relocked accept.sh (sha256={sha[:12]}...)")
+    return 0
+
+
+def cmd_baseline(args: argparse.Namespace) -> int:
+    task_dir = Path(args.task_dir)
+    state = load_state(task_dir)
+    note = args.note.strip()
+    if not note:
+        die("--note cannot be empty. Explain why the diff baseline is being updated.")
+
+    repo_root = git_repo_root()
+    if repo_root is None and state.get("repo_root"):
+        repo_root = Path(state["repo_root"]).resolve()
+    if repo_root is None:
+        die(
+            "not inside a git repository and task has no recorded repo_root; "
+            "run `trio.py baseline` from the repository."
+        )
+
+    tree = capture_tree_snapshot(task_dir, repo_root=repo_root)
+    if tree is None:
+        die(
+            f"failed to capture git tree snapshot for {repo_root}; "
+            "run `trio.py baseline` where git works."
+        )
+
+    state.setdefault("diff_bases", {})[str(repo_root)] = tree
+    if not state.get("repo_root"):
+        state["repo_root"] = str(repo_root)
+    state["history"].append(
+        {
+            "type": "baseline",
+            "from": "human",
+            "note": note,
+            "tree": tree,
+            "ts": utc_now(),
+        }
+    )
+    save_state(task_dir, state)
+    print(f"trio: updated diff baseline for {repo_root} (tree={tree[:12]}...)")
     return 0
 
 
@@ -1595,6 +1993,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_relock.add_argument("task_dir")
     p_relock.add_argument("--note", required=True)
     p_relock.set_defaults(func=cmd_relock)
+
+    p_baseline = sub.add_parser("baseline", help="Human-only: reset the git diff baseline for the current repo.")
+    p_baseline.add_argument("task_dir")
+    p_baseline.add_argument("--note", required=True)
+    p_baseline.set_defaults(func=cmd_baseline)
 
     p_deslop = sub.add_parser("deslop", help="Generate a diff hygiene report for the current round.")
     p_deslop.add_argument("task_dir")

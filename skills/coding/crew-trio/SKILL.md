@@ -99,6 +99,7 @@ Every verifier `FAIL` must attach `Findings: reports/findings-r<round>.json` (Ch
 
 - Capture noisy output via `python3 scripts/trio.py run <task-dir> <name> -- <cmd...>` (`logs/<name>.log`, exit code + last 5 lines).
 - Validate every handoff via `python3 scripts/trio.py handoff <task-dir> <file|->` (max 15 non-empty lines, max 200 chars/line, <=5 evidence bullets, pointers only). The receiver reads only the recorded `handoffs/NNN-<from>-<to>-<STATUS>.md`.
+- Run `init` and handoffs from the repository being changed, with one role changing the tree at a time. `Touched:` is checked against the real git diff since the previous handoff (committed, uncommitted, and untracked changes all count; `Touched:` accepts globs like `src/**` or directories ending in `/` to stay within the 200-char line limit).
 
 English example (`READY` to verifier; verifier `FAIL` adds `Findings: reports/findings-r<round>.json`):
 
@@ -140,8 +141,8 @@ Chinese example (label aliases accepted by `trio.py`, including `问题清单` f
 - **Convergent review**: `trio.py scope <task-dir>` scopes rounds 2+ to the incremental diff; verifier `FAIL` enforces `Findings: reports/findings-r<round>.json` (one open per class, carry-forward, no re-raising closed findings, hunk proximity or `blocks_goal`). Outside git, diff-based checks skip with a notice.
 - **Deslop gate**: `impl` runs `trio.py deslop <task-dir>` and passes `Deslop: logs/deslop-r<round>.md` on every `READY` to `verify`.
 - **Attack the Premise**: after 2 FAILs since resume, non-verifier non-`BLOCKED` handoffs require `Premises: reports/premises-r<round>.md` (`verified`/`refuted` with evidence) and `Principle: Attack the Premise - <one sentence>`.
-- **Round & ping-pong fuses**: exceeding `max_rounds` (default 3) or alternating `A, B, A` on the same file in `Touched:` sets `BLOCKED` (exit 3).
-- **Own boundary & escalation**: touching outside `--own` globs is rejected (exit 2; verifier defaults to `accept.sh`, `reports/**`). Escalate permissions, secrets, spend, irreversible actions, or ambiguous goals via `BLOCKED -> human`; reopen only after human decision with `trio.py resume <task-dir> --note "<decision>"`.
+- **Round & ping-pong fuses**: exceeding `max_rounds` (default 3) or alternating `A, B, A` on the same changed file (from the real git diff, falling back to `Touched:` outside git) sets `BLOCKED` (exit 3).
+- **Own boundary & escalation**: `--own` boundaries and `Touched:` coverage are enforced against the real git diff since the previous handoff (exit 2; verifier defaults to `accept.sh`, `reports/**`). `BLOCKED` and `human` handoffs skip the check without moving the baseline; after a human edit, upstream merge, or parallel work, a human resets it via `trio.py baseline <task-dir> --note "<reason>"`. Escalate permissions, secrets, spend, irreversible actions, or ambiguous goals via `BLOCKED -> human`; reopen only after human decision with `trio.py resume <task-dir> --note "<decision>"`.
 
 ## Transport
 
